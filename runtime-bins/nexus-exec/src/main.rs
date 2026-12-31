@@ -24,6 +24,8 @@ enum Commands {
     Hash { file: PathBuf },
     /// Run a CIU (Phase 1 skeleton — not yet fully implemented)
     Run { file: PathBuf },
+    /// Print the current platform backend's capabilities as JSON
+    Capabilities,
 }
 
 fn main() {
@@ -74,6 +76,19 @@ fn main() {
             Err(e) => {
                 eprintln!("ERROR: {}", e);
                 process::exit(1);
+            }
+        },
+        Commands::Capabilities => match execution::backends::default_backend() {
+            Some(backend) => {
+                let caps = execution::PlatformBackend::capabilities(backend.as_ref());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&caps).expect("serialize capabilities")
+                );
+            }
+            None => {
+                eprintln!("ERROR: no execution backend available on this platform");
+                process::exit(3);
             }
         },
         Commands::Run { file } => match load_from_file(&file) {

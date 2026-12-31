@@ -457,7 +457,7 @@ fn probe_privilege(privilege_name: &str) -> PrivilegeProbeResult {
     let _ = unsafe {
         GetTokenInformation(
             raw_token,
-            0, // TokenPrivileges
+            1, // TokenPrivileges
             null_mut(),
             0,
             &mut needed,
@@ -477,7 +477,7 @@ fn probe_privilege(privilege_name: &str) -> PrivilegeProbeResult {
     if unsafe {
         GetTokenInformation(
             raw_token,
-            0, // TokenPrivileges
+            1, // TokenPrivileges
             buf.as_mut_ptr() as *mut c_void,
             needed,
             &mut needed2,
