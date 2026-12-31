@@ -50,3 +50,36 @@ pub struct BackendCapabilities {
     pub resource_controller: CapabilityDescriptor,
     pub gpu_limit: CapabilityDescriptor,
 }
+
+/// Structured evidence backing a reported capability state.
+/// OS-agnostic; platform-specific probe details are carried as plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityEvidence {
+    pub capability: String,
+    pub enforcement: ResourceEnforcement,
+    pub method: String,
+    pub verified_at_unix_ms: Option<u64>,
+    pub detail: String,
+}
+
+impl CapabilityEvidence {
+    pub fn new(
+        capability: impl Into<String>,
+        enforcement: ResourceEnforcement,
+        method: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            capability: capability.into(),
+            enforcement,
+            method: method.into(),
+            verified_at_unix_ms: None,
+            detail: detail.into(),
+        }
+    }
+
+    pub fn with_verified_at(mut self, timestamp_unix_ms: u64) -> Self {
+        self.verified_at_unix_ms = Some(timestamp_unix_ms);
+        self
+    }
+}

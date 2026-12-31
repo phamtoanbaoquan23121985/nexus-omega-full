@@ -8,8 +8,13 @@ pub mod backends;
 pub mod core;
 
 pub use core::{
-    validate_policy, BackendCapabilities, CapabilityDescriptor, ExecutionError, ExecutionInstance,
-    ExecutionPolicy, ExitStatus, InstanceId, LifecycleManager, LifecycleState, PlatformBackend,
-    ResourceAccounting, ResourceBudget, ResourceEnforcement, Result, SecurityTier, SpawnRequest,
-    WorkloadSpec,
+    validate_policy, BackendCapabilities, CapabilityDescriptor, CapabilityEvidence, ComputeBackend,
+    ControlEvidence, ControlState, EventKind, EventLog, ExecutionAdapter, ExecutionError,
+    ExecutionEvent, ExecutionIdentity, ExecutionIdentityInput, ExecutionInstance,
+    ExecutionManifest, ExecutionMetadata, ExecutionPolicy, ExecutionProof, ExecutionRequest,
+    ExecutionResult, ExecutionState, ExecutionUnit, ExitStatus, FilesystemBackend, InstanceId,
+    IsolationBackend, LifecycleManager, LifecycleState, NetworkBackend, PlatformBackend,
+    ProcessSupervisor, ResourceAccounting, ResourceBudget, ResourceController, ResourceEnforcement,
+    Result, SecurityTier, SpawnRequest, WorkloadSpec, IDENTITY_SCHEMA_VERSION,
+    PROOF_SCHEMA_VERSION,
 };
