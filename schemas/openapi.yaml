@@ -1,0 +1,562 @@
+openapi: 3.1.0
+info:
+  title: NEXUS Ω Control Plane API
+  version: 1.0.0
+  description: |
+    Versioned REST API for the NEXUS Ω Universal Execution Infrastructure control plane.
+    The operating system remains authoritative for live process existence; the control plane
+    reconciles persisted state on startup and marks previously running units as `orphaned`
+    until verified against the OS.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local control plane daemon (nexusd)
+security:
+  - bearerAuth: []
+paths:
+  /v1/health:
+    get:
+      summary: Liveness probe
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /v1/ready:
+    get:
+      summary: Readiness probe
+      operationId: getReady
+      security: []
+      responses:
+        "200":
+          description: Service is ready to accept traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: Service is not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/capabilities:
+    get:
+      summary: Inspect control plane and host backend capabilities
+      operationId: getCapabilities
+      responses:
+        "200":
+          description: Capability summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilitiesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/executions:
+    post:
+      summary: Create an execution unit (CIU)
+      operationId: createExecution
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Optional client-supplied key for idempotent creation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateExecutionRequest"
+      responses:
+        "201":
+          description: Execution created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "200":
+          description: Existing execution returned via idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      summary: List execution units
+      operationId: listExecutions
+      responses:
+        "200":
+          description: List of execution units
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/executions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    get:
+      summary: Inspect an execution unit
+      operationId: getExecution
+      responses:
+        "200":
+          description: Execution unit details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      summary: Destroy an execution unit
+      operationId: deleteExecution
+      responses:
+        "200":
+          description: Execution destroyed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/executions/{id}/start:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    post:
+      summary: Start an execution unit
+      operationId: startExecution
+      responses:
+        "200":
+          description: Execution transitioned to running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/executions/{id}/terminate:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    post:
+      summary: Gracefully terminate an execution unit
+      operationId: terminateExecution
+      responses:
+        "200":
+          description: Execution transitioned to terminating/stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/executions/{id}/kill:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    post:
+      summary: Forcefully kill an execution unit
+      operationId: killExecution
+      responses:
+        "200":
+          description: Execution transitioned to stopped (killed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionUnit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/executions/{id}/events:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    get:
+      summary: List ordered lifecycle events for an execution unit
+      operationId: getExecutionEvents
+      responses:
+        "200":
+          description: Monotonically ordered execution events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionEventsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/executions/{id}/stats:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    get:
+      summary: Retrieve resource accounting statistics for an execution unit
+      operationId: getExecutionStats
+      responses:
+        "200":
+          description: Resource accounting summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/executions/{id}/evidence:
+    parameters:
+      - $ref: "#/components/parameters/ExecutionID"
+    get:
+      summary: Retrieve structured execution and security evidence
+      operationId: getExecutionEvidence
+      responses:
+        "200":
+          description: Execution evidence record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionEvidence"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Static bearer token configured via NEXUS_API_TOKEN.
+  parameters:
+    ExecutionID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Stable identifier of the execution unit.
+  responses:
+    BadRequest:
+      description: Invalid request payload or parameters
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Illegal lifecycle state transition
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLarge:
+      description: Request body exceeds configured limit
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: Client rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    ExecutionState:
+      type: string
+      enum:
+        - created
+        - validating
+        - preparing
+        - starting
+        - running
+        - terminating
+        - stopping
+        - destroyed
+        - failed
+        - orphaned
+    CreateExecutionRequest:
+      type: object
+      required:
+        - command
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        backend:
+          type: string
+          default: linux-native
+        command:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        idempotency_key:
+          type: string
+    ExecutionUnit:
+      type: object
+      required:
+        - id
+        - backend
+        - command
+        - state
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        backend:
+          type: string
+        command:
+          type: array
+          items:
+            type: string
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        idempotency_key:
+          type: string
+        state:
+          $ref: "#/components/schemas/ExecutionState"
+        pid:
+          type: integer
+        exit_code:
+          type: integer
+        termination_reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ExecutionListResponse:
+      type: object
+      required:
+        - executions
+        - count
+      properties:
+        executions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExecutionUnit"
+        count:
+          type: integer
+    ExecutionEvent:
+      type: object
+      required:
+        - seq
+        - execution_id
+        - type
+        - state
+        - timestamp
+      properties:
+        seq:
+          type: integer
+          format: int64
+        execution_id:
+          type: string
+        type:
+          type: string
+        state:
+          $ref: "#/components/schemas/ExecutionState"
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    ExecutionEventsResponse:
+      type: object
+      required:
+        - execution_id
+        - events
+      properties:
+        execution_id:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExecutionEvent"
+    ExecutionStats:
+      type: object
+      required:
+        - execution_id
+        - state
+        - observed_at
+      properties:
+        execution_id:
+          type: string
+        state:
+          $ref: "#/components/schemas/ExecutionState"
+        cpu_time_ms:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        pids_current:
+          type: integer
+          format: int64
+        observed_at:
+          type: string
+          format: date-time
+    ExecutionEvidence:
+      type: object
+      required:
+        - execution_id
+        - backend
+        - state
+        - requested
+        - supported
+        - configured
+        - enforced
+        - verified
+        - observed
+        - generated_at
+      properties:
+        execution_id:
+          type: string
+        backend:
+          type: string
+        state:
+          $ref: "#/components/schemas/ExecutionState"
+        requested:
+          type: array
+          items:
+            type: string
+        supported:
+          type: array
+          items:
+            type: string
+        configured:
+          type: array
+          items:
+            type: string
+        enforced:
+          type: array
+          items:
+            type: string
+        verified:
+          type: array
+          items:
+            type: string
+        observed:
+          type: array
+          items:
+            type: string
+        generated_at:
+          type: string
+          format: date-time
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    ReadyResponse:
+      type: object
+      required:
+        - status
+        - store_ready
+        - schema_version
+        - timestamp
+      properties:
+        status:
+          type: string
+        store_ready:
+          type: boolean
+        schema_version:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+    CapabilitiesResponse:
+      type: object
+      required:
+        - api_version
+        - platform
+        - arch
+        - backends
+        - auth_enabled
+      properties:
+        api_version:
+          type: string
+        platform:
+          type: string
+        arch:
+          type: string
+        backends:
+          type: array
+          items:
+            type: string
+        auth_enabled:
+          type: boolean
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        details:
+          type: string
