@@ -12,7 +12,8 @@ thiserror = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 kernel = { path = "../kernel" }
-isolation = { path = "../isolation" }
+resources = { path = "../resources" }
+libc = { workspace = true }
 
 [dev-dependencies]
 ternis-codec = { path = "../../compute/ternis-24/crates/ternis-codec" }

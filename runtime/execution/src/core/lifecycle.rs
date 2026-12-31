@@ -35,13 +35,20 @@ impl LifecycleManager {
 
     pub fn wait(&self) -> Result<ExitStatus> {
         let mut guard = self.inner.lock().unwrap();
-        let status = guard.1.wait()?;
-        guard.0 = if status.code == Some(0) {
-            LifecycleState::Stopped
-        } else {
-            LifecycleState::Failed
-        };
-        Ok(status)
+        match guard.1.wait() {
+            Ok(status) => {
+                guard.0 = if status.code == Some(0) {
+                    LifecycleState::Stopped
+                } else {
+                    LifecycleState::Failed
+                };
+                Ok(status)
+            }
+            Err(e) => {
+                guard.0 = LifecycleState::Failed;
+                Err(e)
+            }
+        }
     }
 
     /// Idempotent terminate: calling on `Stopped` or `Destroyed` is a no-op.

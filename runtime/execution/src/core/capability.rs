@@ -36,7 +36,7 @@ impl CapabilityDescriptor {
 }
 
 /// OS-agnostic capability report exposed by every `PlatformBackend`.
-/// Contains zero OS-specific mechanism names (no cgroups, seccomp, Job Objects, etc.).
+/// Contains zero OS-specific mechanism names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackendCapabilities {
     pub backend_name: String,

@@ -175,8 +175,9 @@ name = "execution"
 version = "0.1.0"
 dependencies = [
  "ciu-spec",
- "isolation",
  "kernel",
+ "libc",
+ "resources",
  "serde",
  "ternis-adapter",
  "ternis-codec",
