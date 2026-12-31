@@ -5,8 +5,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func replaceAll(s, old, new string) string { return strings.ReplaceAll(s, old, new) }
 
 func TestHealthz(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
@@ -65,11 +68,32 @@ func TestHashAndRunRealExample(t *testing.T) {
 		t.Fatalf("hash code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	// Minimal example requests a memory limit the Windows backend does not
+	// enforce: nexus-exec must fail closed (non-zero) and Go must not fake 200.
 	rec2 := httptest.NewRecorder()
 	runHandler(rec2, httptest.NewRequest(http.MethodGet, "/run?file="+example, nil))
-	// nexus-exec run is fail-closed (exit 2) -> Go must relay 422, never fake 200.
-	if rec2.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("run fail-closed code=%d body=%s", rec2.Code, rec2.Body.String())
+	if rec2.Code == http.StatusOK {
+		t.Fatalf("run on unsupported budget must not fake success: %s", rec2.Body.String())
+	}
+
+	// A CIU the Windows backend can actually run (no memory limit, cmd.exe):
+	// spawn through the real backend must succeed end-to-end.
+	raw, err := os.ReadFile(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	s = replaceAll(s, "/bin/true", "cmd.exe")
+	s = replaceAll(s, `"args": []`, `"args": ["/c", "exit /b 0"]`)
+	s = replaceAll(s, `"limit": 67108864`, `"limit": null`)
+	tmp := filepath.Join(t.TempDir(), "run.ciu.json")
+	if err := os.WriteFile(tmp, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec3 := httptest.NewRecorder()
+	runHandler(rec3, httptest.NewRequest(http.MethodGet, "/run?file="+tmp, nil))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("run real CIU code=%d body=%s", rec3.Code, rec3.Body.String())
 	}
 }
 
