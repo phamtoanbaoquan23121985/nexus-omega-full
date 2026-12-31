@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ciu-spec = { path = "../ciu-spec" }
-serde = { workspace = true }
+kernel = { path = "../kernel" }
+libc = { workspace = true }
 thiserror = { workspace = true }
-anyhow = { workspace = true }
+
+[dev-dependencies]
+resources = { path = "../resources" }
+tempfile = { workspace = true }

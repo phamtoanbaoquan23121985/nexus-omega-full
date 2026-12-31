@@ -2,6 +2,9 @@
 resolver = "2"
 members = [
     "runtime/ciu-spec",
+    "runtime/kernel",
+    "runtime/resources",
+    "runtime/isolation",
     "runtime/ternis-adapter",
     "runtime-bins/nexus-exec",
 ]
@@ -23,3 +26,4 @@ hex = "0.4"
 tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = "0.3"
+libc = "0.2"
