@@ -1,13 +1,14 @@
 //! Linux PlatformBackend delegating to Phase N3 (`kernel`, `resources`).
 //!
-//! Phase N4-R2 guarantees:
-//! - Cgroup unit is created whenever ANY cgroup-backed budget (`cgroup_memory_max_bytes`,
+//! Phase N4-R3 guarantees:
+//! - Cgroup unit is created whenever ANY cgroup-backed budget (`hard_memory_max_bytes`,
 //!   `cpu_quota_us`+`cpu_period_us`, `pids_max`) is requested.
 //! - `cgroup.procs` is pre-opened BEFORE `fork()` and written via async-signal-safe
 //!   `resources::write_pid_to_fd` (zero heap allocation, no `CString`, no `open` in `pre_exec`).
 //! - Process runs in its own session/process group (`setsid()`) so `terminate()` / `kill()`
-//!   signal the entire process tree (`-pgid`) plus `cgroup.kill` when available.
-//! - All termination and wait errors are propagated (distinguishing `ESRCH` and `ECHILD`).
+//!   signal and verify the entire process tree (`-pgid`) plus `cgroup.kill` when available.
+//! - Child handle is retained until a successful reap or explicit `ECHILD`; `EINTR` is retried.
+//! - All termination and wait errors are propagated (distinguishing `ESRCH`, `ECHILD`, `EINTR`).
 
 use crate::adapters::ternis::TernisInstance;
 use crate::core::{
@@ -100,7 +101,8 @@ impl PlatformBackend for LinuxBackend {
                 false,
                 "RLIMIT_CPU applied via pre_exec (distinct from cgroup cpu.max)",
             ),
-            pid_limit: pid_limit_desc,
+            pid_limit: pid_limit_desc.clone(),
+            resource_controller: pid_limit_desc,
             gpu_limit: CapabilityDescriptor::new(
                 ResourceEnforcement::Unsupported,
                 true,
@@ -260,6 +262,33 @@ fn signal_process_group(pgid: i32, sig: i32) -> Result<()> {
     )))
 }
 
+/// Check whether any process in process group `pgid` is still alive (`kill(-pgid, 0)`).
+/// Returns `Ok(false)` on `ESRCH`, `Ok(true)` on `0` or `EPERM`, and propagates other errors.
+fn process_group_alive(pgid: i32) -> Result<bool> {
+    // SAFETY: `pgid` is our own child's session/process group ID (> 0); signal 0 only probes.
+    let rc = unsafe { libc::kill(-pgid, 0) };
+    if rc == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
+        _ => Err(ExecutionError::BackendError(format!(
+            "kill(-{pgid}, 0) failed: {err}"
+        ))),
+    }
+}
+
+/// Check whether a delegated cgroup unit has zero remaining tasks in `cgroup.procs`.
+fn cgroup_unit_empty(unit: &std::path::Path) -> Result<bool> {
+    let procs_path = unit.join("cgroup.procs");
+    let content = std::fs::read_to_string(&procs_path).map_err(|e| {
+        ExecutionError::BackendError(format!("read {} failed: {e}", procs_path.display()))
+    })?;
+    Ok(content.trim().is_empty())
+}
+
 struct LinuxNativeInstance {
     id: InstanceId,
     state: LifecycleState,
@@ -272,8 +301,17 @@ struct LinuxNativeInstance {
 }
 
 impl LinuxNativeInstance {
+    /// Wait for the direct child process while preserving `self.child` on unexpected OS errors.
+    /// Retries on `EINTR` and only drops `self.child` after a successful reap or explicit `ECHILD`.
     fn reap_child(&mut self) -> Result<ExitStatus> {
-        if let Some(mut child) = self.child.take() {
+        let Some(ref mut child) = self.child else {
+            return Ok(self.last_status.unwrap_or(ExitStatus {
+                code: Some(0),
+                signal: None,
+            }));
+        };
+
+        loop {
             match child.wait() {
                 Ok(raw) => {
                     self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
@@ -282,12 +320,16 @@ impl LinuxNativeInstance {
                         signal: raw.signal(),
                     };
                     self.last_status = Some(status);
+                    self.child = None;
                     self.state = if status.code == Some(0) {
                         LifecycleState::Stopped
                     } else {
                         LifecycleState::Failed
                     };
-                    Ok(status)
+                    return Ok(status);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    continue;
                 }
                 Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
                     self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
@@ -295,17 +337,51 @@ impl LinuxNativeInstance {
                         code: None,
                         signal: None,
                     });
+                    self.last_status = Some(status);
+                    self.child = None;
                     self.state = LifecycleState::Stopped;
-                    Ok(status)
+                    return Ok(status);
                 }
-                Err(e) => Err(ExecutionError::BackendError(format!("wait() failed: {e}"))),
+                Err(e) => {
+                    // Retain `self.child` so subsequent wait/kill/destroy calls can retry.
+                    self.state = LifecycleState::Failed;
+                    return Err(ExecutionError::BackendError(format!("wait() failed: {e}")));
+                }
             }
-        } else {
-            Ok(self.last_status.unwrap_or(ExitStatus {
-                code: Some(0),
-                signal: None,
-            }))
         }
+    }
+
+    fn workload_alive(&self) -> Result<bool> {
+        if process_group_alive(self.os_pid as i32)? {
+            return Ok(true);
+        }
+        if let Some(ref unit) = self.cgroup_unit {
+            if !cgroup_unit_empty(unit)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn escalate_kill_all(&mut self) -> Result<()> {
+        signal_process_group(self.os_pid as i32, libc::SIGKILL)?;
+        if let Some(ref unit) = self.cgroup_unit {
+            let cg = CgroupV2Controller::new("/sys/fs/cgroup");
+            cg.kill_unit(unit)
+                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn wait_for_tree_exit(&self, timeout: Duration) -> Result<bool> {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if !self.workload_alive()? {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(!self.workload_alive()?)
     }
 }
 
@@ -323,41 +399,66 @@ impl ExecutionInstance for LinuxNativeInstance {
     }
 
     fn terminate(&mut self) -> Result<()> {
-        if let Some(ref mut child) = self.child {
-            signal_process_group(self.os_pid as i32, libc::SIGTERM)?;
-            for _ in 0..20 {
+        if self.state == LifecycleState::Destroyed {
+            return Ok(());
+        }
+        if self.child.is_none() && !self.workload_alive()? {
+            self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
+            self.state = LifecycleState::Stopped;
+            return Ok(());
+        }
+
+        // Send SIGTERM to the entire process group first.
+        signal_process_group(self.os_pid as i32, libc::SIGTERM)?;
+
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut leader_status = self.last_status;
+        while Instant::now() < deadline {
+            if let Some(ref mut child) = self.child {
                 match child.try_wait() {
                     Ok(Some(raw)) => {
-                        self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
-                        self.last_status = Some(ExitStatus {
+                        let status = ExitStatus {
                             code: raw.code(),
                             signal: raw.signal(),
-                        });
+                        };
+                        self.last_status = Some(status);
+                        leader_status = Some(status);
                         self.child = None;
-                        self.state = LifecycleState::Stopped;
-                        return Ok(());
                     }
-                    Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                    Ok(None) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
                         self.child = None;
-                        self.state = LifecycleState::Stopped;
-                        return Ok(());
                     }
                     Err(e) => {
+                        self.state = LifecycleState::Failed;
                         return Err(ExecutionError::BackendError(format!(
                             "try_wait() failed: {e}"
                         )));
                     }
                 }
             }
-            // Escalate to SIGKILL on the entire process group + cgroup.kill if available.
-            signal_process_group(self.os_pid as i32, libc::SIGKILL)?;
-            if let Some(ref unit) = self.cgroup_unit {
-                let cg = CgroupV2Controller::new("/sys/fs/cgroup");
-                cg.kill_unit(unit)
-                    .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+
+            // Only mark Stopped once both the direct child AND all descendants/cgroup tasks exit.
+            if self.child.is_none() && !self.workload_alive()? {
+                self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
+                self.last_status = leader_status;
+                self.state = LifecycleState::Stopped;
+                return Ok(());
             }
-            self.reap_child()?;
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        // Grace period expired with leader or descendants still alive: escalate to SIGKILL.
+        self.escalate_kill_all()?;
+        if self.child.is_some() {
+            let _ = self.reap_child()?;
+        }
+        if !self.wait_for_tree_exit(Duration::from_millis(500))? {
+            self.state = LifecycleState::Failed;
+            return Err(ExecutionError::BackendError(
+                "descendant processes survived SIGKILL escalation".into(),
+            ));
         }
         self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
         self.state = LifecycleState::Stopped;
@@ -365,15 +466,22 @@ impl ExecutionInstance for LinuxNativeInstance {
     }
 
     fn kill(&mut self) -> Result<()> {
-        if self.child.is_some() {
-            signal_process_group(self.os_pid as i32, libc::SIGKILL)?;
-            if let Some(ref unit) = self.cgroup_unit {
-                let cg = CgroupV2Controller::new("/sys/fs/cgroup");
-                cg.kill_unit(unit)
-                    .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-            }
-            self.reap_child()?;
+        if self.state == LifecycleState::Destroyed {
+            return Ok(());
         }
+        if self.child.is_some() || self.workload_alive()? {
+            self.escalate_kill_all()?;
+            if self.child.is_some() {
+                self.reap_child()?;
+            }
+            if !self.wait_for_tree_exit(Duration::from_millis(500))? {
+                self.state = LifecycleState::Failed;
+                return Err(ExecutionError::BackendError(
+                    "descendant processes survived SIGKILL".into(),
+                ));
+            }
+        }
+        self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
         self.state = LifecycleState::Stopped;
         Ok(())
     }
@@ -383,13 +491,22 @@ impl ExecutionInstance for LinuxNativeInstance {
     }
 
     fn destroy(&mut self) -> Result<()> {
-        if self.child.is_some() {
-            self.kill()?;
+        if self.state == LifecycleState::Destroyed {
+            return Ok(());
         }
-        if let Some(unit) = self.cgroup_unit.take() {
+        if self.child.is_some() || self.workload_alive()? {
+            if let Err(e) = self.kill() {
+                self.state = LifecycleState::Failed;
+                return Err(e);
+            }
+        }
+        if let Some(ref unit) = self.cgroup_unit {
             let cg = CgroupV2Controller::new("/sys/fs/cgroup");
-            cg.cleanup_unit(&unit)
-                .map_err(|e| ExecutionError::CleanupFailed(e.to_string()))?;
+            if let Err(e) = cg.cleanup_unit(unit) {
+                self.state = LifecycleState::Failed;
+                return Err(ExecutionError::CleanupFailed(e.to_string()));
+            }
+            self.cgroup_unit = None;
         }
         self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
         self.state = LifecycleState::Destroyed;

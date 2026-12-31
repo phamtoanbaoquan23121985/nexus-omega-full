@@ -47,5 +47,6 @@ pub struct BackendCapabilities {
     pub memory_limit: CapabilityDescriptor,
     pub cpu_limit: CapabilityDescriptor,
     pub pid_limit: CapabilityDescriptor,
+    pub resource_controller: CapabilityDescriptor,
     pub gpu_limit: CapabilityDescriptor,
 }

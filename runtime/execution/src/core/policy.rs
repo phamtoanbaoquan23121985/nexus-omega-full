@@ -73,12 +73,12 @@ pub fn validate_policy(
         }
         _ => {}
     }
-    let needs_delegated_controller = budget.hard_memory_max_bytes.is_some()
+    let needs_resource_controller = budget.hard_memory_max_bytes.is_some()
         || budget.cpu_quota_us.is_some()
         || budget.pids_max.is_some();
-    if needs_delegated_controller && !caps.pid_limit.is_supported() {
+    if needs_resource_controller && !caps.resource_controller.is_supported() {
         return Err(ExecutionError::UnsupportedCapability(
-            "delegated_resource_controller".into(),
+            "resource_controller".into(),
         ));
     }
     if budget.gpu_memory_bytes.is_some() && !caps.gpu_limit.is_supported() {
