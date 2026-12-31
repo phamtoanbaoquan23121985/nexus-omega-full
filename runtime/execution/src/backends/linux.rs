@@ -91,7 +91,7 @@ impl PlatformBackend for LinuxBackend {
             fs_isolation: CapabilityDescriptor::new(
                 ResourceEnforcement::BestEffort,
                 false,
-                "mount namespace available; Landlock not yet enforced",
+                "no mount/UTS/IPC namespace or Landlock enforcement in spawn path yet (N4.5 L2)",
             ),
             syscall_filter: seccomp_desc,
             memory_limit: CapabilityDescriptor::new(

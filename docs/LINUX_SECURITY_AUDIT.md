@@ -38,6 +38,18 @@ Linux suites were excluded by cfg, **not** skipped silently and **not** counted 
    `n4_acceptance`, `n4_r2_hardening`, `n4_r3_lifecycle`) on a real Linux host
    — on this Windows host they are BLOCKED, not passing.
 
+## Corrections applied after initial audit
+
+- **L2 fixed (code):** `fs_isolation` capability note no longer claims mount
+  namespace; it states no mount/UTS/IPC/Landlock enforcement exists yet.
+- **L6 fixed (code):** LinuxBackend `syscall_filter` downgraded Enforced →
+  BestEffort (probe ≠ installed in spawn path).
+- **L9 fixed (code):** `validate_policy` now requires `resource_controller`
+  for Strict tier — pgid-only containment fails closed.
+- **HELLGATE Phase 3 core:** `core::hellgate::{evaluate, HellgateProfile}` —
+  fail-closed profile evaluation (4 unit tests passing on Windows host).
+  Linux runtime behavior remains BLOCKED until suites run on a Linux host.
+
 ## Verified on this host (Windows)
 
 - `cargo check --workspace --all-targets` — clean

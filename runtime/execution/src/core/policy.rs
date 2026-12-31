@@ -91,5 +91,14 @@ pub fn validate_policy(
             "Strict tier requires pid_isolation and syscall_filter".into(),
         ));
     }
+    // N4.5 L9: process-group signalling alone cannot contain a descendant that
+    // calls setsid(). Strict tier promises containment, so it requires a real
+    // resource controller (delegated cgroup / Job Object). Fail closed.
+    if policy.tier == SecurityTier::Strict && !caps.resource_controller.is_supported() {
+        return Err(ExecutionError::PolicyViolation(
+            "Strict tier requires resource_controller for process-tree containment (pgid-only containment is not sufficient)"
+                .into(),
+        ));
+    }
     Ok(())
 }
