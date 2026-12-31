@@ -60,10 +60,13 @@ impl PlatformBackend for LinuxBackend {
         };
 
         let seccomp_desc = if probed.seccomp_supported {
+            // Honest report (N4.5 audit L6): the seccomp filter implementation
+            // exists in the `kernel`/`isolation` crates, but this backend's
+            // spawn pre-exec does not install it yet. Probe != enforcement.
             CapabilityDescriptor::new(
-                ResourceEnforcement::Enforced,
+                ResourceEnforcement::BestEffort,
                 false,
-                "seccomp-BPF available on host kernel",
+                "seccomp-BPF available on host kernel; not installed by LinuxBackend spawn path yet",
             )
         } else {
             CapabilityDescriptor::new(
