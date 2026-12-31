@@ -144,6 +144,31 @@ func ociValidate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+func ociRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
+		return
+	}
+	var body struct {
+		Bundle string `json:"bundle"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Bundle == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing bundle path"})
+		return
+	}
+	out, code, err := runNexus("oci-run", body.Bundle)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code != 0 {
+		// Workload exit code or fail-closed spawn error: relay, never fake success.
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"status": "exited_nonzero", "exit_code": code, "output": out})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ran", "output": out})
+}
+
 func main() {
 	execBin = os.Getenv("NEXUS_EXEC_BIN")
 	if execBin == "" {
@@ -156,6 +181,7 @@ func main() {
 	mux.HandleFunc("/hash", hashHandler)
 	mux.HandleFunc("/run", runHandler)
 	mux.HandleFunc("/oci/validate", ociValidate)
+	mux.HandleFunc("/oci/run", ociRun)
 	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v

@@ -28,6 +28,10 @@ enum Commands {
     Capabilities,
     /// Validate an OCI bundle directory (config.json + rootfs); execution not included
     OciValidate { bundle: PathBuf },
+    /// Validate then spawn the bundle process via the platform backend.
+    /// NOTE: rootfs mounting/cwd are not applied yet (no fs isolation) —
+    /// the executable is resolved on the host, honestly reported.
+    OciRun { bundle: PathBuf },
 }
 
 fn main() {
@@ -100,6 +104,84 @@ fn main() {
                     serde_json::to_string(&v.config.oci_version).unwrap(),
                     serde_json::to_string(&v.rootfs_path.display().to_string()).unwrap()
                 );
+            }
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                process::exit(1);
+            }
+        },
+        Commands::OciRun { bundle } => match oci::validate_bundle(&bundle) {
+            Ok(v) => {
+                use execution::{
+                    ExecutionInstance, ExecutionPolicy, PlatformBackend, ResourceBudget,
+                    SpawnRequest, WorkloadSpec,
+                };
+                let Some(process) = &v.config.process else {
+                    eprintln!("ERROR: bundle has no process (fail-closed)");
+                    process::exit(3);
+                };
+                if process.args.is_empty() {
+                    eprintln!("ERROR: bundle process.args empty (fail-closed)");
+                    process::exit(3);
+                }
+                let Some(backend) = execution::backends::default_backend() else {
+                    eprintln!("ERROR: no execution backend available on this platform");
+                    process::exit(3);
+                };
+                let (mem, pids) = v
+                    .config
+                    .linux
+                    .as_ref()
+                    .and_then(|l| l.resources.as_ref())
+                    .map(|r| {
+                        (
+                            r.memory.as_ref().and_then(|m| m.limit),
+                            r.pids.as_ref().and_then(|p| p.limit),
+                        )
+                    })
+                    .unwrap_or((None, None));
+                let req = SpawnRequest {
+                    id: format!("oci-{}", bundle.display()),
+                    workload: WorkloadSpec::Native {
+                        executable: process.args[0].clone(),
+                        args: process.args[1..].to_vec(),
+                        pid_namespace: false,
+                        net_namespace: false,
+                        no_new_privs: false,
+                    },
+                    budget: ResourceBudget {
+                        memory_max_bytes: mem,
+                        pids_max: pids,
+                        ..Default::default()
+                    },
+                    policy: ExecutionPolicy::default(),
+                };
+                println!(
+                    "[nexus-exec] oci rootfs={} (mount not applied; host executable resolution)",
+                    v.rootfs_path.display()
+                );
+                match backend.spawn(req) {
+                    Ok(mut inst) => match inst.wait() {
+                        Ok(status) => {
+                            println!(
+                                "[nexus-exec] exit code={:?} signal={:?} elapsed_us={}",
+                                status.code,
+                                status.signal,
+                                inst.accounting().elapsed_us
+                            );
+                            let _ = inst.destroy();
+                            process::exit(status.code.unwrap_or(1));
+                        }
+                        Err(e) => {
+                            eprintln!("ERROR: wait failed: {}", e);
+                            process::exit(1);
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("ERROR: spawn failed (fail-closed): {}", e);
+                        process::exit(1);
+                    }
+                }
             }
             Err(e) => {
                 eprintln!("ERROR: {}", e);

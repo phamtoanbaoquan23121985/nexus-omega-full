@@ -52,6 +52,28 @@ pub struct Process {
 pub struct Linux {
     #[serde(default)]
     pub namespaces: Vec<Namespace>,
+    #[serde(default)]
+    pub resources: Option<LinuxResources>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LinuxResources {
+    #[serde(default)]
+    pub memory: Option<MemoryRes>,
+    #[serde(default)]
+    pub pids: Option<PidsRes>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemoryRes {
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PidsRes {
+    #[serde(default)]
+    pub limit: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

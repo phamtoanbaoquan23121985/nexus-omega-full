@@ -140,6 +140,42 @@ func TestOciValidateRealBundle(t *testing.T) {
 	}
 }
 
+func TestOciRunRealBundle(t *testing.T) {
+	bin := os.Getenv("NEXUS_EXEC_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("nexus-exec binary not built (%v)", err)
+	}
+	execBin = bin
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Windows-host executable; exit code 3 must propagate as 422, not 200.
+	cfg := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 3"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.NewReader(`{"bundle":` + strconv.Quote(dir) + `}`)
+	rec := httptest.NewRecorder()
+	ociRun(rec, httptest.NewRequest(http.MethodPost, "/oci/run", body))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("oci run exit3 code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// Success case: exit 0 -> 200.
+	cfg0 := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg0), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec2 := httptest.NewRecorder()
+	ociRun(rec2, httptest.NewRequest(http.MethodPost, "/oci/run", strings.NewReader(`{"bundle":`+strconv.Quote(dir)+`}`)))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("oci run exit0 code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
 func TestValidateMissingFileParam(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/validate", nil)
 	rec := httptest.NewRecorder()
