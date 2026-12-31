@@ -1,14 +1,24 @@
 //! Fail-closed Linux cgroups v2 resource controller.
 //!
-//! Never touches parent cgroups outside `base_path`, and never silently falls back
-//! to `RLIMIT_*` when delegation is unavailable.
+//! Guarantees:
+//! - Never modifies parent cgroups outside `base_path`.
+//! - Never silently falls back to `RLIMIT_*` when delegation is unavailable.
+//! - Verifies both `cgroup.controllers` and `cgroup.subtree_control` activation.
+//! - Rejects unit names containing `/` or `..` (ownership boundary check).
+//! - Migrates child processes into their cgroup inside `pre_exec` (before workload `exec`).
+//! - Refuses to remove a cgroup unit that still has live PIDs in `cgroup.procs`.
 
 use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
+
+static UNIT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Error, Debug)]
 pub enum ResourceError {
@@ -17,6 +27,20 @@ pub enum ResourceError {
 
     #[error("required cgroups v2 controller '{controller}' missing at {path}")]
     ControllerMissing { controller: String, path: String },
+
+    #[error(
+        "required cgroups v2 controller '{controller}' not activated in subtree_control at {path}"
+    )]
+    ControllerNotActivated { controller: String, path: String },
+
+    #[error("invalid cgroup unit name '{name}' (must not contain '/' or '..')")]
+    InvalidUnitName { name: String },
+
+    #[error("cgroup unit {path} is outside delegated base {base}")]
+    OutsideDelegatedBase { path: String, base: String },
+
+    #[error("refusing to cleanup cgroup unit {path}: still has live PIDs")]
+    UnitNotEmpty { path: String },
 
     #[error("I/O error on cgroup file {path}: {source}")]
     Io {
@@ -35,6 +59,7 @@ pub type Result<T> = std::result::Result<T, ResourceError>;
 pub struct DelegationInfo {
     pub base_path: PathBuf,
     pub available_controllers: Vec<String>,
+    pub activated_controllers: Vec<String>,
     pub writable: bool,
 }
 
@@ -76,8 +101,9 @@ impl CgroupV2Controller {
         &self.base_path
     }
 
-    /// Verify that `base_path` is a writable delegated cgroups v2 subtree containing
-    /// all `required_controllers`. Never modifies parent cgroups.
+    /// Verify that `base_path` is a writable delegated cgroups v2 subtree where
+    /// all `required_controllers` are both available (`cgroup.controllers`) and
+    /// activated (`cgroup.subtree_control`). Never modifies parent cgroups.
     pub fn verify_delegation(&self, required_controllers: &[&str]) -> Result<DelegationInfo> {
         let controllers_path = self.base_path.join("cgroup.controllers");
         if !controllers_path.exists() {
@@ -96,12 +122,10 @@ impl CgroupV2Controller {
             });
         }
 
-        let raw = fs::read_to_string(&controllers_path).map_err(|e| ResourceError::Io {
-            path: controllers_path.display().to_string(),
-            source: e,
-        })?;
-        let available_controllers: Vec<String> =
-            raw.split_whitespace().map(|s| s.to_string()).collect();
+        let available_controllers: Vec<String> = read_file(&controllers_path)?
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect();
 
         for &req in required_controllers {
             if !available_controllers.iter().any(|c| c == req) {
@@ -112,15 +136,50 @@ impl CgroupV2Controller {
             }
         }
 
+        let subtree_path = self.base_path.join("cgroup.subtree_control");
+        let activated_controllers: Vec<String> = if subtree_path.exists() {
+            read_file(&subtree_path)?
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        for &req in required_controllers {
+            if !activated_controllers.iter().any(|c| c == req) {
+                return Err(ResourceError::ControllerNotActivated {
+                    controller: req.into(),
+                    path: subtree_path.display().to_string(),
+                });
+            }
+        }
+
         Ok(DelegationInfo {
             base_path: self.base_path.clone(),
             available_controllers,
+            activated_controllers,
             writable,
         })
     }
 
-    /// Create a cgroup unit directory; fails closed if `base_path` is not writable.
+    fn ensure_owned_unit(&self, unit: &Path) -> Result<()> {
+        if unit.parent() != Some(self.base_path.as_path()) {
+            return Err(ResourceError::OutsideDelegatedBase {
+                path: unit.display().to_string(),
+                base: self.base_path.display().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Create a cgroup unit directory with a validated name; fails closed if not writable.
     pub fn create_unit(&self, name: &str) -> Result<PathBuf> {
+        if name.is_empty() || name.contains('/') || name.contains("..") {
+            return Err(ResourceError::InvalidUnitName {
+                name: name.to_string(),
+            });
+        }
         let unit = self.base_path.join(name);
         fs::create_dir(&unit).map_err(|e| ResourceError::CgroupUnavailable {
             path: unit.display().to_string(),
@@ -129,19 +188,49 @@ impl CgroupV2Controller {
         Ok(unit)
     }
 
+    /// Create a collision-free cgroup unit directory safe for concurrent CIUs.
+    pub fn create_unique_unit(&self, prefix: &str) -> Result<PathBuf> {
+        let seq = UNIT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        self.create_unit(&format!("{prefix}_{pid}_{seq}"))
+    }
+
+    /// Spawn `cmd` so that it migrates itself into `unit/cgroup.procs` in `pre_exec`
+    /// *before* the workload binary executes.
+    pub fn spawn_in_unit(&self, unit: &Path, cmd: &str, args: &[&str]) -> Result<Child> {
+        self.ensure_owned_unit(unit)?;
+        let procs_path = unit.join("cgroup.procs");
+        let mut command = Command::new(cmd);
+        command.args(args);
+        unsafe {
+            command.pre_exec(move || {
+                let pid = libc::getpid();
+                fs::write(&procs_path, pid.to_string())
+            });
+        }
+        command.spawn().map_err(|e| ResourceError::Io {
+            path: unit.join("cgroup.procs").display().to_string(),
+            source: e,
+        })
+    }
+
     pub fn set_memory_max(&self, unit: &Path, bytes: u64) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         write_file(&unit.join("memory.max"), &bytes.to_string())
     }
 
     pub fn set_memory_high(&self, unit: &Path, bytes: u64) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         write_file(&unit.join("memory.high"), &bytes.to_string())
     }
 
     pub fn read_memory_current(&self, unit: &Path) -> Result<u64> {
+        self.ensure_owned_unit(unit)?;
         read_u64(&unit.join("memory.current"))
     }
 
     pub fn read_memory_events(&self, unit: &Path) -> Result<MemoryEvents> {
+        self.ensure_owned_unit(unit)?;
         let path = unit.join("memory.events");
         let text = read_file(&path)?;
         let mut ev = MemoryEvents::default();
@@ -159,10 +248,12 @@ impl CgroupV2Controller {
     }
 
     pub fn set_cpu_max(&self, unit: &Path, quota_us: u64, period_us: u64) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         write_file(&unit.join("cpu.max"), &format!("{quota_us} {period_us}"))
     }
 
     pub fn read_cpu_stat(&self, unit: &Path) -> Result<CpuStat> {
+        self.ensure_owned_unit(unit)?;
         let path = unit.join("cpu.stat");
         let text = read_file(&path)?;
         let mut stat = CpuStat::default();
@@ -179,14 +270,17 @@ impl CgroupV2Controller {
     }
 
     pub fn set_pids_max(&self, unit: &Path, limit: u64) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         write_file(&unit.join("pids.max"), &limit.to_string())
     }
 
     pub fn read_pids_current(&self, unit: &Path) -> Result<u64> {
+        self.ensure_owned_unit(unit)?;
         read_u64(&unit.join("pids.current"))
     }
 
     pub fn read_pids_events(&self, unit: &Path) -> Result<PidsEvents> {
+        self.ensure_owned_unit(unit)?;
         let path = unit.join("pids.events");
         let text = read_file(&path)?;
         let mut ev = PidsEvents::default();
@@ -199,11 +293,23 @@ impl CgroupV2Controller {
     }
 
     pub fn attach_pid(&self, unit: &Path, pid: u32) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         write_file(&unit.join("cgroup.procs"), &pid.to_string())
     }
 
+    /// Safely remove `unit` only after verifying ownership and that `cgroup.procs` is empty.
     pub fn cleanup_unit(&self, unit: &Path) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
         if unit.exists() {
+            let procs_path = unit.join("cgroup.procs");
+            if procs_path.exists() {
+                let procs = read_file(&procs_path)?;
+                if !procs.trim().is_empty() {
+                    return Err(ResourceError::UnitNotEmpty {
+                        path: unit.display().to_string(),
+                    });
+                }
+            }
             fs::remove_dir(unit).map_err(|e| ResourceError::Io {
                 path: unit.display().to_string(),
                 source: e,
