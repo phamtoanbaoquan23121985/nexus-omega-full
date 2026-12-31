@@ -12,6 +12,8 @@ pub enum WorkloadSpec {
         pid_namespace: bool,
         net_namespace: bool,
         no_new_privs: bool,
+        /// Host working directory for the child; `None` inherits backend default.
+        cwd: Option<std::path::PathBuf>,
     },
     TernisScalar {
         ciu: Box<Ciu>,

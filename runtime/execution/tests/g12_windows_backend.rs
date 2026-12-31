@@ -28,6 +28,7 @@ fn req(
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: false,
+            cwd: None,
         },
         budget,
         policy,

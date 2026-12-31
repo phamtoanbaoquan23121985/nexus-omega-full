@@ -148,6 +148,8 @@ fn main() {
                         pid_namespace: false,
                         net_namespace: false,
                         no_new_privs: false,
+                        // cwd validated inside rootfs by oci::validate_bundle.
+                        cwd: v.cwd.clone(),
                     },
                     budget: ResourceBudget {
                         memory_max_bytes: mem,
@@ -157,8 +159,9 @@ fn main() {
                     policy: ExecutionPolicy::default(),
                 };
                 println!(
-                    "[nexus-exec] oci rootfs={} (mount not applied; host executable resolution)",
-                    v.rootfs_path.display()
+                    "[nexus-exec] oci rootfs={} cwd={:?} (mount not applied; host executable resolution, cwd applied)",
+                    v.rootfs_path.display(),
+                    v.cwd
                 );
                 match backend.spawn(req) {
                     Ok(mut inst) => match inst.wait() {
@@ -220,6 +223,7 @@ fn main() {
                         pid_namespace: false,
                         net_namespace: false,
                         no_new_privs: false,
+                        cwd: None,
                     },
                     budget: ResourceBudget {
                         memory_max_bytes: ciu.resources.memory.limit,

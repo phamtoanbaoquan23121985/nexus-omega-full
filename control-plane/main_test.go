@@ -174,6 +174,26 @@ func TestOciRunRealBundle(t *testing.T) {
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("oci run exit0 code=%d body=%s", rec2.Code, rec2.Body.String())
 	}
+
+	// cwd inside rootfs is applied; escaping cwd is rejected by validation.
+	cfgCwd := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"],"cwd":"/"}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgCwd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec3 := httptest.NewRecorder()
+	ociRun(rec3, httptest.NewRequest(http.MethodPost, "/oci/run", strings.NewReader(`{"bundle":`+strconv.Quote(dir)+`}`)))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("oci run cwd code=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+	cfgEsc := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"],"cwd":"/../../etc"}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgEsc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec4 := httptest.NewRecorder()
+	ociRun(rec4, httptest.NewRequest(http.MethodPost, "/oci/run", strings.NewReader(`{"bundle":`+strconv.Quote(dir)+`}`)))
+	if rec4.Code == http.StatusOK {
+		t.Fatalf("oci run escaping cwd must not succeed: %s", rec4.Body.String())
+	}
 }
 
 func TestValidateMissingFileParam(t *testing.T) {

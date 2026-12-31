@@ -89,6 +89,8 @@ pub struct ValidatedBundle {
     pub bundle_dir: PathBuf,
     pub config: OciConfig,
     pub rootfs_path: PathBuf,
+    /// Host path for `process.cwd`, guaranteed inside `rootfs_path` when set.
+    pub cwd: Option<PathBuf>,
 }
 
 const KNOWN_NAMESPACES: &[&str] = &[
@@ -141,6 +143,43 @@ pub fn validate_bundle<P: AsRef<Path>>(bundle_dir: P) -> Result<ValidatedBundle>
             ));
         }
     }
+    // cwd containment: container-absolute cwd is mapped under rootfs;
+    // any `..` that would escape rootfs is rejected (no silent clamp).
+    let cwd = match &config.process {
+        Some(proc) => match &proc.cwd {
+            Some(c) => {
+                let mut resolved = rootfs.clone();
+                for comp in Path::new(c).components() {
+                    use std::path::Component::*;
+                    match comp {
+                        RootDir | CurDir => {}
+                        Normal(part) => resolved.push(part),
+                        ParentDir => {
+                            if resolved == rootfs {
+                                return Err(OciError::Invalid(format!(
+                                    "process.cwd escapes rootfs: {c}"
+                                )));
+                            }
+                            resolved.pop();
+                        }
+                        Prefix(_) => {
+                            return Err(OciError::Invalid(format!(
+                                "process.cwd has host prefix: {c}"
+                            )));
+                        }
+                    }
+                }
+                if resolved != rootfs && !resolved.starts_with(&rootfs) {
+                    return Err(OciError::Invalid(format!(
+                        "process.cwd escapes rootfs: {c}"
+                    )));
+                }
+                Some(resolved)
+            }
+            None => None,
+        },
+        None => None,
+    };
     if let Some(linux) = &config.linux {
         for ns in &linux.namespaces {
             if !KNOWN_NAMESPACES.contains(&ns.typ.as_str()) {
@@ -155,6 +194,7 @@ pub fn validate_bundle<P: AsRef<Path>>(bundle_dir: P) -> Result<ValidatedBundle>
         bundle_dir: dir,
         config,
         rootfs_path: rootfs,
+        cwd,
     })
 }
 
@@ -215,6 +255,27 @@ mod tests {
         let bad = VALID.replace("\"network\"", "\"bogusns\"");
         write_bundle(td.path(), &bad, true);
         assert!(validate_bundle(td.path()).is_err());
+    }
+
+    #[test]
+    fn oci_cwd_inside_rootfs_resolved() {
+        let td = tempfile::tempdir().unwrap();
+        write_bundle(td.path(), VALID, true);
+        fs::create_dir_all(td.path().join("rootfs/app")).unwrap();
+        let b = validate_bundle(td.path()).expect("valid");
+        let cwd = b.cwd.expect("cwd resolved");
+        assert!(cwd.starts_with(&b.rootfs_path), "cwd must be inside rootfs");
+    }
+
+    #[test]
+    fn oci_cwd_escape_fails() {
+        let td = tempfile::tempdir().unwrap();
+        let bad = VALID.replace("\"cwd\":\"/\"", "\"cwd\":\"/../../etc\"");
+        write_bundle(td.path(), &bad, true);
+        assert!(matches!(
+            validate_bundle(td.path()),
+            Err(OciError::Invalid(_))
+        ));
     }
 
     #[test]

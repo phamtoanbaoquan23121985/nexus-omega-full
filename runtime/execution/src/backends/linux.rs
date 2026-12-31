@@ -134,6 +134,7 @@ impl PlatformBackend for LinuxBackend {
                 pid_namespace,
                 net_namespace,
                 no_new_privs,
+                cwd,
             } => {
                 let mut cmd = if pid_namespace || net_namespace {
                     let mut c = Command::new("unshare");
@@ -151,6 +152,9 @@ impl PlatformBackend for LinuxBackend {
                     c.args(&args);
                     c
                 };
+                if let Some(dir) = &cwd {
+                    cmd.current_dir(dir);
+                }
                 cmd.stdout(Stdio::null()).stderr(Stdio::null());
 
                 let mem_max = req.budget.memory_max_bytes;

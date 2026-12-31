@@ -765,7 +765,10 @@ impl WindowsBackend {
         let id = InstanceId(req.id);
         match req.workload {
             WorkloadSpec::Native {
-                executable, args, ..
+                executable,
+                args,
+                cwd,
+                ..
             } => {
                 let report = capabilities_report();
 
@@ -780,6 +783,9 @@ impl WindowsBackend {
 
                 let mut command_line = build_command_line(&executable, &args);
                 let env_block = minimal_environment();
+                let cwd_utf16: Option<Vec<u16>> =
+                    cwd.as_ref().map(|p| to_utf16(&p.display().to_string()));
+                let cwd_ptr: LPCWSTR = cwd_utf16.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
 
                 // SAFETY: null attributes => unnamed job object owned by this process.
                 let raw_job = unsafe { CreateJobObjectW(null(), null()) };
@@ -790,9 +796,9 @@ impl WindowsBackend {
                     == CapabilityStatus::Available
                     && require_restricted_token
                 {
-                    spawn_process_as_user(&mut command_line, &env_block)?
+                    spawn_process_as_user(&mut command_line, &env_block, cwd_ptr)?
                 } else {
-                    spawn_process_normal(&mut command_line, &env_block)?
+                    spawn_process_normal(&mut command_line, &env_block, cwd_ptr)?
                 };
                 let process = Handle::new(pi.h_process, "process create")?;
                 let thread = Handle::new(pi.h_thread, "process create")?;
@@ -928,6 +934,7 @@ impl PlatformBackend for WindowsBackend {
 fn spawn_process_normal(
     command_line: &mut [u16],
     env_block: &[u16],
+    cwd_ptr: LPCWSTR,
 ) -> Result<PROCESS_INFORMATION> {
     let si = STARTUPINFOW {
         cb: std::mem::size_of::<STARTUPINFOW>() as DWORD,
@@ -947,7 +954,7 @@ fn spawn_process_normal(
                 | CREATE_UNICODE_ENVIRONMENT
                 | CREATE_NO_WINDOW,
             env_block.as_ptr() as *const c_void,
-            null(),
+            cwd_ptr,
             &si,
             &mut pi,
         )
@@ -962,6 +969,7 @@ fn spawn_process_normal(
 fn spawn_process_as_user(
     command_line: &mut [u16],
     env_block: &[u16],
+    cwd_ptr: LPCWSTR,
 ) -> Result<PROCESS_INFORMATION> {
     // SAFETY: pseudo-handle returned by GetCurrentProcess; no ownership transfer.
     let current = unsafe { GetCurrentProcess() };
@@ -1036,7 +1044,7 @@ fn spawn_process_as_user(
                 | CREATE_UNICODE_ENVIRONMENT
                 | CREATE_NO_WINDOW,
             env_block.as_ptr() as *const c_void,
-            null(),
+            cwd_ptr,
             &si,
             &mut pi,
         )
