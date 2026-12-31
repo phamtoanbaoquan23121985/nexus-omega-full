@@ -203,3 +203,115 @@ pub fn install_seccomp_deny_syscall(denied_nr: u32) -> Result<()> {
 pub fn install_seccomp_deny_syscall(_denied_nr: u32) -> Result<()> {
     Err(KernelError::UnsupportedArch)
 }
+
+/// Build a classic-BPF allowlist filter (pure construction, unit-testable):
+/// arch check -> kill on mismatch; nr compare chain -> ALLOW; else EPERM.
+/// Instruction count: 4 + n compares + RET EPERM + RET ALLOW.
+#[cfg(target_arch = "x86_64")]
+pub fn build_allowlist_filter(
+    allowed: &[u32],
+) -> std::result::Result<Vec<libc::sock_filter>, KernelError> {
+    if allowed.is_empty() || allowed.len() > 64 {
+        return Err(KernelError::UnsupportedArch);
+    }
+    const BPF_LD: u16 = 0x00;
+    const BPF_W: u16 = 0x00;
+    const BPF_ABS: u16 = 0x20;
+    const BPF_JMP: u16 = 0x05;
+    const BPF_JEQ: u16 = 0x10;
+    const BPF_K: u16 = 0x00;
+    const BPF_RET: u16 = 0x06;
+    const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
+
+    let mut f: Vec<libc::sock_filter> = Vec::with_capacity(allowed.len() + 6);
+    let push = |f: &mut Vec<libc::sock_filter>, code: u16, jt: u8, jf: u8, k: u32| {
+        f.push(libc::sock_filter { code, jt, jf, k });
+    };
+    push(&mut f, BPF_LD | BPF_W | BPF_ABS, 0, 0, 4); // arch
+    push(&mut f, BPF_JMP | BPF_JEQ | BPF_K, 1, 0, AUDIT_ARCH_X86_64);
+    push(&mut f, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_KILL_PROCESS);
+    push(&mut f, BPF_LD | BPF_W | BPF_ABS, 0, 0, 0); // nr
+    let n = allowed.len();
+    for (i, nr) in allowed.iter().enumerate() {
+        // jt jumps to RET ALLOW at index 5+n; current index is 4+i.
+        let jt = (n - i + 1) as u8;
+        push(&mut f, BPF_JMP | BPF_JEQ | BPF_K, jt, 0, *nr);
+    }
+    push(
+        &mut f,
+        BPF_RET | BPF_K,
+        0,
+        0,
+        SECCOMP_RET_ERRNO | (libc::EPERM as u32),
+    );
+    push(&mut f, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_ALLOW);
+    Ok(f)
+}
+
+/// Install an allowlist seccomp filter. Fails closed on unsupported arch,
+/// empty/oversized lists, or any prctl error.
+#[cfg(target_arch = "x86_64")]
+pub fn install_seccomp_allowlist(allowed: &[u32]) -> Result<()> {
+    set_no_new_privileges()?;
+    let mut filter = build_allowlist_filter(allowed)?;
+    let prog = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    let rc = unsafe {
+        libc::prctl(
+            libc::PR_SET_SECCOMP,
+            libc::SECCOMP_MODE_FILTER,
+            &prog as *const libc::sock_fprog,
+            0,
+            0,
+        )
+    };
+    if rc != 0 {
+        return Err(KernelError::Syscall {
+            op: "prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER) allowlist",
+            source: io::Error::last_os_error(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn install_seccomp_allowlist(_allowed: &[u32]) -> Result<()> {
+    Err(KernelError::UnsupportedArch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn allowlist_filter_shape_and_jumps() {
+        let f = build_allowlist_filter(&[59, 0, 1]).expect("build");
+        // 4 header + 3 compares + EPERM + ALLOW = 9
+        assert_eq!(f.len(), 9);
+        // compare jumps land exactly on final ALLOW (index 8)
+        for (i, ins) in f[4..7].iter().enumerate() {
+            assert_eq!(
+                4 + i + 1 + ins.jt as usize,
+                8,
+                "compare {i} must jump to ALLOW"
+            );
+        }
+        // second-to-last is EPERM, last is ALLOW
+        assert_eq!(f[7].k & 0x0005_0000, 0x0005_0000);
+        assert_eq!(f[8].k, 0x7fff_0000);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn allowlist_rejects_empty_and_oversized() {
+        assert!(build_allowlist_filter(&[]).is_err());
+        let big: Vec<u32> = (0..65).collect();
+        assert!(build_allowlist_filter(&big).is_err());
+    }
+}

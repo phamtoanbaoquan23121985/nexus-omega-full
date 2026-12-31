@@ -60,13 +60,13 @@ impl PlatformBackend for LinuxBackend {
         };
 
         let seccomp_desc = if probed.seccomp_supported {
-            // Honest report (N4.5 L6): filter is installed in spawn pre-exec
-            // when policy requires it, but it denies a single sample syscall
-            // (mkdir) — a full profile is not yet enforced, hence BestEffort.
+            // Honest report (N4.5 L6): allowlist profile is installed in spawn
+            // pre-exec when policy requires it; profile completeness for
+            // arbitrary workloads is not yet verified, hence BestEffort.
             CapabilityDescriptor::new(
                 ResourceEnforcement::BestEffort,
                 false,
-                "seccomp-BPF installed in pre-exec when require_syscall_filter (deny mkdir); full profile pending",
+                "seccomp allowlist installed in pre-exec when require_syscall_filter; profile coverage BLOCKED (no Linux run yet)",
             )
         } else {
             CapabilityDescriptor::new(
@@ -156,12 +156,16 @@ impl PlatformBackend for LinuxBackend {
                 let mem_max = req.budget.memory_max_bytes;
                 let cpu_secs = req.budget.cpu_time_seconds;
                 let require_seccomp = req.policy.require_syscall_filter;
-                // N4.5 L6: deny `mkdir` when a syscall filter is required.
-                // x86_64 nr=83; other arches hit UnsupportedArch -> fail-closed.
+                // N4.5 L6: minimal allowlist profile for shell-like workloads.
+                // Everything absent (incl. mkdir) gets EPERM. Other arches
+                // receive an empty list -> UnsupportedArch -> fail-closed.
                 #[cfg(target_arch = "x86_64")]
-                const SECCOMP_DENY_NR: u32 = 83; // SYS_mkdir
+                const SECCOMP_ALLOWED: &[u32] = &[
+                    0, 1, 2, 3, 5, 8, 9, 11, 12, 16, 17, 19, 20, 22, 24, 33, 39, 56, 57, 59, 60,
+                    61, 72, 79, 158, 202, 218, 228, 231, 273, 302, 318, 334,
+                ];
                 #[cfg(not(target_arch = "x86_64"))]
-                const SECCOMP_DENY_NR: u32 = 0;
+                const SECCOMP_ALLOWED: &[u32] = &[];
 
                 // Create a delegated cgroup unit whenever ANY cgroup-backed budget is requested.
                 let needs_cgroup = req.budget.hard_memory_max_bytes.is_some()
@@ -221,9 +225,9 @@ impl PlatformBackend for LinuxBackend {
                                 .map_err(|e| io::Error::other(e.to_string()))?;
                         }
                         if require_seccomp {
-                            // L6 fixed: actually install the filter (also sets
+                            // L6 fixed: install allowlist profile (also sets
                             // no_new_privs). Failure aborts spawn — fail-closed.
-                            kernel::install_seccomp_deny_syscall(SECCOMP_DENY_NR)
+                            kernel::install_seccomp_allowlist(SECCOMP_ALLOWED)
                                 .map_err(|e| io::Error::other(e.to_string()))?;
                         }
                         Ok(())
