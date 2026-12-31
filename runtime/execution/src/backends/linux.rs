@@ -60,13 +60,13 @@ impl PlatformBackend for LinuxBackend {
         };
 
         let seccomp_desc = if probed.seccomp_supported {
-            // Honest report (N4.5 audit L6): the seccomp filter implementation
-            // exists in the `kernel`/`isolation` crates, but this backend's
-            // spawn pre-exec does not install it yet. Probe != enforcement.
+            // Honest report (N4.5 L6): filter is installed in spawn pre-exec
+            // when policy requires it, but it denies a single sample syscall
+            // (mkdir) — a full profile is not yet enforced, hence BestEffort.
             CapabilityDescriptor::new(
                 ResourceEnforcement::BestEffort,
                 false,
-                "seccomp-BPF available on host kernel; not installed by LinuxBackend spawn path yet",
+                "seccomp-BPF installed in pre-exec when require_syscall_filter (deny mkdir); full profile pending",
             )
         } else {
             CapabilityDescriptor::new(
@@ -155,6 +155,13 @@ impl PlatformBackend for LinuxBackend {
 
                 let mem_max = req.budget.memory_max_bytes;
                 let cpu_secs = req.budget.cpu_time_seconds;
+                let require_seccomp = req.policy.require_syscall_filter;
+                // N4.5 L6: deny `mkdir` when a syscall filter is required.
+                // x86_64 nr=83; other arches hit UnsupportedArch -> fail-closed.
+                #[cfg(target_arch = "x86_64")]
+                const SECCOMP_DENY_NR: u32 = 83; // SYS_mkdir
+                #[cfg(not(target_arch = "x86_64"))]
+                const SECCOMP_DENY_NR: u32 = 0;
 
                 // Create a delegated cgroup unit whenever ANY cgroup-backed budget is requested.
                 let needs_cgroup = req.budget.hard_memory_max_bytes.is_some()
@@ -211,6 +218,12 @@ impl PlatformBackend for LinuxBackend {
                         }
                         if no_new_privs {
                             kernel::set_no_new_privileges()
+                                .map_err(|e| io::Error::other(e.to_string()))?;
+                        }
+                        if require_seccomp {
+                            // L6 fixed: actually install the filter (also sets
+                            // no_new_privs). Failure aborts spawn — fail-closed.
+                            kernel::install_seccomp_deny_syscall(SECCOMP_DENY_NR)
                                 .map_err(|e| io::Error::other(e.to_string()))?;
                         }
                         Ok(())

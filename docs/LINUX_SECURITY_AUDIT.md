@@ -18,7 +18,7 @@ Linux suites were excluded by cfg, **not** skipped silently and **not** counted 
 | L3 | `no_new_privs` | `runtime/kernel/src/lib.rs:76` (`prctl PR_SET_NO_NEW_PRIVS`), applied in pre-exec when requested (`linux.rs` pre_exec) | IMPLEMENTED / BLOCKED |
 | L4 | RLIMIT_AS / RLIMIT_CPU | `runtime/kernel/src/lib.rs:86` `set_rlimit`; applied in pre-exec (`linux.rs:202,206`). Distinct from cgroup `memory.max`/`cpu.max` — correctly separated in `core/resource.rs` | IMPLEMENTED / BLOCKED |
 | L5 | cgroup v2 hard limits | `runtime/resources/src/lib.rs` (delegated, fail-closed, `memory.max`, `cpu.max`, `pids.max`); `kill_unit` via `cgroup.kill` (`resources/lib.rs:459`) | IMPLEMENTED / BLOCKED |
-| L6 | Seccomp-BPF | Real filter exists in `runtime/kernel/src/lib.rs:108` and is used by `runtime/isolation` (`isolation/lib.rs:111`). **Gap:** `LinuxBackend::spawn` pre-exec does **not** install a seccomp filter, yet `capabilities()` reports `syscall_filter=Enforced` when host probes seccomp support. Probe ≠ enforcement. | IMPLEMENTED (isolation crate) / OVERCLAIMED in LinuxBackend capabilities — fix: install filter in backend spawn or downgrade report to BestEffort until installed |
+| L6 | Seccomp-BPF | Filter in `runtime/kernel/src/lib.rs:108`; **fixed:** `LinuxBackend` spawn pre-exec now installs it (deny mkdir, x86_64 nr 83) when `require_syscall_filter`, aborting spawn on failure. Capability stays `BestEffort` because a single-syscall deny is not a full profile. Cross-compile verified (see below); runtime still BLOCKED | IMPLEMENTED (install path) / BLOCKED (Linux run) |
 | L7 | Pre-exec safety | `linux.rs:190-206` async-signal-safe ops only (setsid, stack write, setrlimit, prctl); automated audit test `n4_r2_at02_no_heap_allocation_in_pre_exec` forbids `CString::new`/`libc::open` in pre-exec | IMPLEMENTED / BLOCKED |
 | L8 | Process lifecycle / reap ownership | `linux.rs:311` `reap_child()` retains `self.child` on unexpected OS errors, retries EINTR, drops only after successful reap or ECHILD; errors propagated, `Failed` never silently becomes `Destroyed` (`LifecycleManager` invariant) | IMPLEMENTED / BLOCKED |
 | L9 | Process-tree containment | setsid + process-group signalling (`linux.rs:195`, `signal_process_group`), escalated with `cgroup.kill` when a unit exists (`linux.rs:375`). **Gap:** without a delegated cgroup, a descendant calling `setsid()` escapes pgid signalling — containment then relies on pgid only. Policy must fail closed (require cgroup) for tiers that promise containment. | IMPLEMENTED (partial) / BLOCKED |
@@ -46,6 +46,10 @@ Linux suites were excluded by cfg, **not** skipped silently and **not** counted 
   BestEffort (probe ≠ installed in spawn path).
 - **L9 fixed (code):** `validate_policy` now requires `resource_controller`
   for Strict tier — pgid-only containment fails closed.
+- **L6 fixed (code):** seccomp filter installed in `LinuxBackend` pre-exec
+  when required (deny mkdir SYS 83 on x86_64; other arches fail closed via
+  `UnsupportedArch`). Verified by cross-compile only:
+  `cargo check -p execution -p kernel -p resources -p isolation --target x86_64-unknown-linux-gnu --all-targets` → EXIT=0 (33s). **Not** a runtime pass.
 - **HELLGATE Phase 3 core:** `core::hellgate::{evaluate, HellgateProfile}` —
   fail-closed profile evaluation (4 unit tests passing on Windows host).
   Linux runtime behavior remains BLOCKED until suites run on a Linux host.
