@@ -16,5 +16,6 @@ resources = { path = "../resources" }
 libc = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 ternis-codec = { path = "../../compute/ternis-24/crates/ternis-codec" }
 ternis-spec = { path = "../../compute/ternis-24/crates/ternis-spec" }

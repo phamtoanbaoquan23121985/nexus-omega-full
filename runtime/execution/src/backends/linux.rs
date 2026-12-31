@@ -1,12 +1,13 @@
 //! Linux PlatformBackend delegating to Phase N3 (`kernel`, `resources`).
 //!
-//! Remediation guarantees (Phase N4-R):
-//! - `spawn()` creates and holds the real OS `std::process::Child` immediately.
-//! - Namespace execution (`unshare`) applies `RLIMIT_AS`, `RLIMIT_CPU`, and
-//!   `PR_SET_NO_NEW_PRIVS` inside `pre_exec` on EVERY execution path (no bypass).
-//! - `terminate()` sends `SIGTERM` and reaps; `kill()` sends `SIGKILL` and reaps.
-//! - `destroy()` kills/reaps any still-running child and cleans up any cgroup unit.
-//! - All Linux-specific mechanisms remain encapsulated inside this module.
+//! Phase N4-R2 guarantees:
+//! - Cgroup unit is created whenever ANY cgroup-backed budget (`cgroup_memory_max_bytes`,
+//!   `cpu_quota_us`+`cpu_period_us`, `pids_max`) is requested.
+//! - `cgroup.procs` is pre-opened BEFORE `fork()` and written via async-signal-safe
+//!   `resources::write_pid_to_fd` (zero heap allocation, no `CString`, no `open` in `pre_exec`).
+//! - Process runs in its own session/process group (`setsid()`) so `terminate()` / `kill()`
+//!   signal the entire process tree (`-pgid`) plus `cgroup.kill` when available.
+//! - All termination and wait errors are propagated (distinguishing `ESRCH` and `ECHILD`).
 
 use crate::adapters::ternis::TernisInstance;
 use crate::core::{
@@ -16,6 +17,7 @@ use crate::core::{
 };
 use resources::CgroupV2Controller;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -49,7 +51,6 @@ impl PlatformBackend for LinuxBackend {
                 "delegated cgroups v2 writable",
             )
         } else {
-            // Never over-claim when cgroups v2 is non-delegated.
             CapabilityDescriptor::new(
                 ResourceEnforcement::Unsupported,
                 true,
@@ -145,48 +146,50 @@ impl PlatformBackend for LinuxBackend {
                 let mem_max = req.budget.memory_max_bytes;
                 let cpu_secs = req.budget.cpu_time_seconds;
 
-                // Optional delegated cgroups v2 setup when pids_max is requested.
+                // Create a delegated cgroup unit whenever ANY cgroup-backed budget is requested.
+                let needs_cgroup = req.budget.hard_memory_max_bytes.is_some()
+                    || req.budget.cpu_quota_us.is_some()
+                    || req.budget.pids_max.is_some();
+
                 let mut cgroup_unit: Option<PathBuf> = None;
-                let mut cgroup_procs_path: Option<PathBuf> = None;
-                if let Some(pids_max) = req.budget.pids_max {
+                let mut preopened_procs = None;
+                if needs_cgroup {
                     let cg = CgroupV2Controller::new("/sys/fs/cgroup");
                     let unit = cg
                         .create_unique_unit("nexus_n4")
                         .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    cg.set_pids_max(&unit, pids_max)
-                        .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    if let Some(m) = mem_max {
+                    if let Some(m) = req.budget.hard_memory_max_bytes {
                         cg.set_memory_max(&unit, m)
                             .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
                     }
-                    cgroup_procs_path = Some(unit.join("cgroup.procs"));
+                    if let (Some(q), Some(p)) = (req.budget.cpu_quota_us, req.budget.cpu_period_us)
+                    {
+                        cg.set_cpu_max(&unit, q, p)
+                            .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                    }
+                    if let Some(pm) = req.budget.pids_max {
+                        cg.set_pids_max(&unit, pm)
+                            .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                    }
+                    let procs_fd = cg
+                        .open_procs_fd(&unit)
+                        .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                    preopened_procs = Some(procs_fd);
                     cgroup_unit = Some(unit);
                 }
 
-                // Unified pre_exec: applies resource limits and no_new_privs on ALL paths
-                // (both direct and namespace-isolated).
+                let procs_raw_fd = preopened_procs.as_ref().map(|fd| fd.as_raw_fd());
+
+                // SAFETY: Every operation inside `pre_exec` is async-signal-safe:
+                // `setsid`, `write_pid_to_fd` (stack-only), `setrlimit`, and `prctl`.
+                // Zero heap allocation, zero `CString`, zero `open()` calls after `fork()`.
                 unsafe {
                     cmd.pre_exec(move || {
-                        if let Some(ref procs) = cgroup_procs_path {
-                            let pid = libc::getpid();
-                            let mut buf = [0u8; 32];
-                            let len = resources::format_pid_stack(pid, &mut buf);
-                            let c_path =
-                                std::ffi::CString::new(procs.as_os_str().as_encoded_bytes())
-                                    .map_err(|_| io::Error::other("invalid cgroup path"))?;
-                            let fd = libc::open(
-                                c_path.as_ptr(),
-                                libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                            );
-                            if fd < 0 {
-                                return Err(io::Error::last_os_error());
-                            }
-                            let n = libc::write(fd, buf.as_ptr() as *const libc::c_void, len);
-                            let err = io::Error::last_os_error();
-                            libc::close(fd);
-                            if n != len as isize {
-                                return Err(err);
-                            }
+                        if libc::setsid() < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        if let Some(fd) = procs_raw_fd {
+                            resources::write_pid_to_fd(fd)?;
                         }
                         if let Some(bytes) = mem_max {
                             kernel::set_rlimit(libc::RLIMIT_AS, bytes, bytes)
@@ -209,6 +212,7 @@ impl PlatformBackend for LinuxBackend {
                     .spawn()
                     .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
                 let os_pid = child.id();
+                drop(preopened_procs);
 
                 Ok(Box::new(LinuxNativeInstance {
                     id,
@@ -239,6 +243,23 @@ impl PlatformBackend for LinuxBackend {
     }
 }
 
+/// Signal an entire process group (`-pgid`). Treats `ESRCH` as already exited;
+/// propagates all other errors.
+fn signal_process_group(pgid: i32, sig: i32) -> Result<()> {
+    // SAFETY: `pgid` is our own child's session/process group ID (> 0).
+    let rc = unsafe { libc::kill(-pgid, sig) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    Err(ExecutionError::BackendError(format!(
+        "kill(-{pgid}, {sig}) failed: {err}"
+    )))
+}
+
 struct LinuxNativeInstance {
     id: InstanceId,
     state: LifecycleState,
@@ -253,21 +274,32 @@ struct LinuxNativeInstance {
 impl LinuxNativeInstance {
     fn reap_child(&mut self) -> Result<ExitStatus> {
         if let Some(mut child) = self.child.take() {
-            let raw = child
-                .wait()
-                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-            self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
-            let status = ExitStatus {
-                code: raw.code(),
-                signal: raw.signal(),
-            };
-            self.last_status = Some(status);
-            self.state = if status.code == Some(0) {
-                LifecycleState::Stopped
-            } else {
-                LifecycleState::Failed
-            };
-            Ok(status)
+            match child.wait() {
+                Ok(raw) => {
+                    self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
+                    let status = ExitStatus {
+                        code: raw.code(),
+                        signal: raw.signal(),
+                    };
+                    self.last_status = Some(status);
+                    self.state = if status.code == Some(0) {
+                        LifecycleState::Stopped
+                    } else {
+                        LifecycleState::Failed
+                    };
+                    Ok(status)
+                }
+                Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+                    self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
+                    let status = self.last_status.unwrap_or(ExitStatus {
+                        code: None,
+                        signal: None,
+                    });
+                    self.state = LifecycleState::Stopped;
+                    Ok(status)
+                }
+                Err(e) => Err(ExecutionError::BackendError(format!("wait() failed: {e}"))),
+            }
         } else {
             Ok(self.last_status.unwrap_or(ExitStatus {
                 code: Some(0),
@@ -292,25 +324,40 @@ impl ExecutionInstance for LinuxNativeInstance {
 
     fn terminate(&mut self) -> Result<()> {
         if let Some(ref mut child) = self.child {
-            // SAFETY: `self.os_pid` is the live PID of our own child process.
-            let _ = unsafe { libc::kill(self.os_pid as i32, libc::SIGTERM) };
+            signal_process_group(self.os_pid as i32, libc::SIGTERM)?;
             for _ in 0..20 {
-                if let Ok(Some(raw)) = child.try_wait() {
-                    self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
-                    self.last_status = Some(ExitStatus {
-                        code: raw.code(),
-                        signal: raw.signal(),
-                    });
-                    self.child = None;
-                    self.state = LifecycleState::Stopped;
-                    return Ok(());
+                match child.try_wait() {
+                    Ok(Some(raw)) => {
+                        self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
+                        self.last_status = Some(ExitStatus {
+                            code: raw.code(),
+                            signal: raw.signal(),
+                        });
+                        self.child = None;
+                        self.state = LifecycleState::Stopped;
+                        return Ok(());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                    Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+                        self.child = None;
+                        self.state = LifecycleState::Stopped;
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        return Err(ExecutionError::BackendError(format!(
+                            "try_wait() failed: {e}"
+                        )));
+                    }
                 }
-                std::thread::sleep(Duration::from_millis(25));
             }
-            // Escalate to SIGKILL if child ignored SIGTERM.
-            let _ = child.kill();
-            let _ = child.wait();
-            self.child = None;
+            // Escalate to SIGKILL on the entire process group + cgroup.kill if available.
+            signal_process_group(self.os_pid as i32, libc::SIGKILL)?;
+            if let Some(ref unit) = self.cgroup_unit {
+                let cg = CgroupV2Controller::new("/sys/fs/cgroup");
+                cg.kill_unit(unit)
+                    .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+            }
+            self.reap_child()?;
         }
         self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
         self.state = LifecycleState::Stopped;
@@ -318,16 +365,14 @@ impl ExecutionInstance for LinuxNativeInstance {
     }
 
     fn kill(&mut self) -> Result<()> {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let raw = child
-                .wait()
-                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-            self.accounting.elapsed_us = self.started_at.elapsed().as_micros() as u64;
-            self.last_status = Some(ExitStatus {
-                code: raw.code(),
-                signal: raw.signal(),
-            });
+        if self.child.is_some() {
+            signal_process_group(self.os_pid as i32, libc::SIGKILL)?;
+            if let Some(ref unit) = self.cgroup_unit {
+                let cg = CgroupV2Controller::new("/sys/fs/cgroup");
+                cg.kill_unit(unit)
+                    .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+            }
+            self.reap_child()?;
         }
         self.state = LifecycleState::Stopped;
         Ok(())
@@ -338,9 +383,8 @@ impl ExecutionInstance for LinuxNativeInstance {
     }
 
     fn destroy(&mut self) -> Result<()> {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if self.child.is_some() {
+            self.kill()?;
         }
         if let Some(unit) = self.cgroup_unit.take() {
             let cg = CgroupV2Controller::new("/sys/fs/cgroup");

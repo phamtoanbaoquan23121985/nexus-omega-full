@@ -59,8 +59,27 @@ pub fn validate_policy(
     if budget.cpu_time_seconds.is_some() && !caps.cpu_limit.is_supported() {
         return Err(ExecutionError::UnsupportedCapability("cpu_limit".into()));
     }
-    if budget.pids_max.is_some() && !caps.pid_limit.is_supported() {
-        return Err(ExecutionError::UnsupportedCapability("pid_limit".into()));
+    // Validate CPU bandwidth quota completeness before checking backend delegation.
+    match (budget.cpu_quota_us, budget.cpu_period_us) {
+        (Some(0), _) | (_, Some(0)) => {
+            return Err(ExecutionError::PolicyViolation(
+                "cpu_quota_us and cpu_period_us must be > 0".into(),
+            ));
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(ExecutionError::PolicyViolation(
+                "incomplete CPU quota: both cpu_quota_us and cpu_period_us are required".into(),
+            ));
+        }
+        _ => {}
+    }
+    let needs_delegated_controller = budget.hard_memory_max_bytes.is_some()
+        || budget.cpu_quota_us.is_some()
+        || budget.pids_max.is_some();
+    if needs_delegated_controller && !caps.pid_limit.is_supported() {
+        return Err(ExecutionError::UnsupportedCapability(
+            "delegated_resource_controller".into(),
+        ));
     }
     if budget.gpu_memory_bytes.is_some() && !caps.gpu_limit.is_supported() {
         return Err(ExecutionError::UnsupportedCapability("gpu_limit".into()));

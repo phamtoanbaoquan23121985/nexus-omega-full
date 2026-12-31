@@ -156,6 +156,16 @@ fn write_all_raw(fd: RawFd, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Async-signal-safe helper that writes the current process PID into a pre-opened
+/// `cgroup.procs` file descriptor. Performs zero heap allocation and no locking.
+pub fn write_pid_to_fd(procs_fd: RawFd) -> io::Result<()> {
+    // SAFETY: `getpid()` is async-signal-safe.
+    let pid = unsafe { libc::getpid() };
+    let mut buf = [0u8; 32];
+    let len = format_pid_stack(pid, &mut buf);
+    write_all_raw(procs_fd, &buf[..len])
+}
+
 /// Spawn `cmd` with a pre-opened `cgroup.procs` descriptor.
 ///
 /// Inside `CommandExt::pre_exec`, only async-signal-safe operations are executed:
@@ -164,16 +174,9 @@ fn write_all_raw(fd: RawFd, data: &[u8]) -> io::Result<()> {
 pub fn spawn_with_procs_fd(procs_fd: RawFd, cmd: &str, args: &[&str]) -> Result<Child> {
     let mut command = Command::new(cmd);
     command.args(args);
-    // SAFETY: The closure executes only async-signal-safe operations (`libc::getpid`,
-    // stack-only `format_pid_stack`, and `libc::write` loop via `write_all_raw`).
-    // No heap allocation, logging, or Rust std locks are touched after `fork()`.
+    // SAFETY: `write_pid_to_fd` executes only async-signal-safe operations.
     unsafe {
-        command.pre_exec(move || {
-            let pid = libc::getpid();
-            let mut buf = [0u8; 32];
-            let len = format_pid_stack(pid, &mut buf);
-            write_all_raw(procs_fd, &buf[..len])
-        });
+        command.pre_exec(move || write_pid_to_fd(procs_fd));
     }
     command.spawn().map_err(|e| ResourceError::Io {
         path: format!("fd:{procs_fd}"),
@@ -431,9 +434,9 @@ impl CgroupV2Controller {
         self.create_unit(&format!("{prefix}_{pid}_{seq}"))
     }
 
-    /// Pre-open `unit/cgroup.procs` before `fork()` and spawn `cmd` using an
-    /// async-signal-safe `pre_exec` migration.
-    pub fn spawn_in_unit(&self, unit: &Path, cmd: &str, args: &[&str]) -> Result<Child> {
+    /// Pre-open `unit/cgroup.procs` with `O_WRONLY | O_NOFOLLOW | O_CLOEXEC`
+    /// after validating unit ownership.
+    pub fn open_procs_fd(&self, unit: &Path) -> Result<OwnedFd> {
         self.ensure_owned_unit(unit)?;
         let name = unit.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
             ResourceError::InvalidUnitName {
@@ -442,12 +445,28 @@ impl CgroupV2Controller {
         })?;
         let unit_fd = self.open_unit_dir(name)?;
         let procs_path = unit.join("cgroup.procs");
-        let procs_fd = openat_file_nofollow(
+        openat_file_nofollow(
             unit_fd.as_raw_fd(),
             "cgroup.procs",
             libc::O_WRONLY,
             &procs_path,
-        )?;
+        )
+    }
+
+    /// Trigger `cgroup.kill` when supported by the kernel to terminate all processes in `unit`.
+    pub fn kill_unit(&self, unit: &Path) -> Result<()> {
+        self.ensure_owned_unit(unit)?;
+        let kill_path = unit.join("cgroup.kill");
+        if kill_path.exists() {
+            write_file(&kill_path, "1")?;
+        }
+        Ok(())
+    }
+
+    /// Pre-open `unit/cgroup.procs` before `fork()` and spawn `cmd` using an
+    /// async-signal-safe `pre_exec` migration.
+    pub fn spawn_in_unit(&self, unit: &Path, cmd: &str, args: &[&str]) -> Result<Child> {
+        let procs_fd = self.open_procs_fd(unit)?;
         let child = spawn_with_procs_fd(procs_fd.as_raw_fd(), cmd, args)?;
         drop(procs_fd);
         Ok(child)
