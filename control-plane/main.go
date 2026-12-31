@@ -7,6 +7,8 @@
 //   GET /healthz        -> {"status":"ok"}
 //   GET /capabilities   -> JSON from `nexus-exec capabilities`
 //   GET /validate?file= -> runs `nexus-exec validate <file>`; 200 ok, 400 invalid, 502 runtime missing
+//   GET /hash?file=     -> runs `nexus-exec hash <file>`; returns canonical CIU identity
+//   GET /run?file=      -> runs `nexus-exec run <file>`; relays fail-closed exit 2 as 422 until spawn path wired
 package main
 
 import (
@@ -74,6 +76,48 @@ func validate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"valid": true, "output": out})
 }
 
+func hashHandler(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	if file == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing file parameter"})
+		return
+	}
+	out, code, err := runNexus("hash", file)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code != 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"exit_code": code, "output": out})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": out})
+}
+
+func runHandler(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	if file == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing file parameter"})
+		return
+	}
+	out, code, err := runNexus("run", file)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code == 2 {
+		// nexus-exec run is intentionally fail-closed (spawn path via control
+		// plane not wired yet); relay honestly instead of faking success.
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"status": "fail_closed", "exit_code": code, "output": out})
+		return
+	}
+	if code != 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"exit_code": code, "output": out})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ran", "output": out})
+}
+
 func main() {
 	execBin = os.Getenv("NEXUS_EXEC_BIN")
 	if execBin == "" {
@@ -83,6 +127,8 @@ func main() {
 	mux.HandleFunc("/healthz", healthz)
 	mux.HandleFunc("/capabilities", capabilities)
 	mux.HandleFunc("/validate", validate)
+	mux.HandleFunc("/hash", hashHandler)
+	mux.HandleFunc("/run", runHandler)
 	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v

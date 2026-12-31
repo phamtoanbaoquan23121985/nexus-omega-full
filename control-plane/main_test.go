@@ -48,6 +48,31 @@ func TestCapabilitiesRealBinary(t *testing.T) {
 	}
 }
 
+func TestHashAndRunRealExample(t *testing.T) {
+	bin := os.Getenv("NEXUS_EXEC_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("nexus-exec binary not built (%v)", err)
+	}
+	execBin = bin
+	example := filepath.Join("..", "examples", "minimal.ciu.json")
+
+	rec := httptest.NewRecorder()
+	hashHandler(rec, httptest.NewRequest(http.MethodGet, "/hash?file="+example, nil))
+	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+		t.Fatalf("hash code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec2 := httptest.NewRecorder()
+	runHandler(rec2, httptest.NewRequest(http.MethodGet, "/run?file="+example, nil))
+	// nexus-exec run is fail-closed (exit 2) -> Go must relay 422, never fake 200.
+	if rec2.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("run fail-closed code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
 func TestValidateMissingFileParam(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/validate", nil)
 	rec := httptest.NewRecorder()
