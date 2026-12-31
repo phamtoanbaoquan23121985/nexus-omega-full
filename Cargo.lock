@@ -171,6 +171,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "execution"
+version = "0.1.0"
+dependencies = [
+ "ciu-spec",
+ "isolation",
+ "kernel",
+ "serde",
+ "ternis-adapter",
+ "ternis-codec",
+ "ternis-spec",
+ "thiserror",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

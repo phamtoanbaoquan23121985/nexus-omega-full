@@ -5,6 +5,7 @@ members = [
     "runtime/kernel",
     "runtime/resources",
     "runtime/isolation",
+    "runtime/execution",
     "runtime/ternis-adapter",
     "runtime-bins/nexus-exec",
 ]
