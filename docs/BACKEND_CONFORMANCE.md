@@ -23,7 +23,7 @@ NOT IMPLEMENTED = no code.
 
 | Backend | Status | Note |
 |---|---|---|
-| OCI | NOT IMPLEMENTED | `runtime/oci/src/lib.rs` is a stub; no bundle validation/execution path |
+| OCI | VALIDATION IMPLEMENTED / EXECUTION NOT IMPLEMENTED | `runtime/oci` validates `config.json` + rootfs (6 tests passing); no spawn/lifecycle path yet |
 | WASM | NOT IMPLEMENTED | No runtime integrated; do not claim support |
 | MicroVM | NOT IMPLEMENTED | No Firecracker-equivalent integration; host prereqs unverified |
 | macOS | NOT IMPLEMENTED | No backend code; Linux/Windows claims must not be reused |
