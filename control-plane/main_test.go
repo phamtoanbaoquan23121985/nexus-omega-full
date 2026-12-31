@@ -195,6 +195,19 @@ func TestOciRunRealBundle(t *testing.T) {
 	if rec5.Code != http.StatusOK {
 		t.Fatalf("oci run env code=%d body=%s", rec5.Code, rec5.Body.String())
 	}
+	// linux.namespaces mapping: network ns is rejected by the Windows
+	// backend (fail-closed), mount ns is not yet applied anywhere (exit 3).
+	for _, ns := range []string{"network", "mount"} {
+		cfgNs := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"]},"linux":{"namespaces":[{"type":"` + ns + `"}]}}`
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgNs), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		recN := httptest.NewRecorder()
+		ociRun(recN, httptest.NewRequest(http.MethodPost, "/oci/run", strings.NewReader(`{"bundle":`+strconv.Quote(dir)+`}`)))
+		if recN.Code == http.StatusOK {
+			t.Fatalf("oci run ns=%s must fail closed on this host: %s", ns, recN.Body.String())
+		}
+	}
 	cfgEsc := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"],"cwd":"/../../etc"}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgEsc), 0o644); err != nil {
 		t.Fatal(err)

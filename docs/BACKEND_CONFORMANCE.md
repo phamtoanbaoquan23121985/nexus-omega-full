@@ -23,7 +23,7 @@ NOT IMPLEMENTED = no code.
 
 | Backend | Status | Note |
 |---|---|---|
-| OCI | VALIDATION + SPAWN + CWD + ENV IMPLEMENTED / MOUNT NOT IMPLEMENTED | `runtime/oci` validates bundle incl. cwd containment and `KEY=VALUE` env format; `nexus-exec oci-run` spawns via platform backend with cwd and env applied. Rootfs mount/namespaces from bundle are **not** applied yet |
+| OCI | VALIDATION + SPAWN + CWD + ENV + NS-FLAGS IMPLEMENTED / MOUNT NOT IMPLEMENTED | `runtime/oci` validates bundle incl. cwd containment and `KEY=VALUE` env format; `namespace_flags` maps pid/network to backend flags and rejects mount/ipc/uts/user/cgroup/time fail-closed. Rootfs mount is **not** applied yet |
 | WASM | NOT IMPLEMENTED | No runtime integrated; do not claim support |
 | MicroVM | NOT IMPLEMENTED | No Firecracker-equivalent integration; host prereqs unverified |
 | macOS | NOT IMPLEMENTED | No backend code; Linux/Windows claims must not be reused |

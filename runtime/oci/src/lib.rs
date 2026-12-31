@@ -99,6 +99,28 @@ const KNOWN_NAMESPACES: &[&str] = &[
     "pid", "network", "mount", "ipc", "uts", "user", "cgroup", "time",
 ];
 
+/// Map bundle `linux.namespaces` to backend flags.
+/// Only `pid` and `network` are wired; every other known namespace type
+/// (mount/ipc/uts/user/cgroup/time) is rejected fail-closed instead of
+/// being silently ignored — the caller must not believe isolation exists.
+pub fn namespace_flags(config: &OciConfig) -> Result<(bool, bool)> {
+    let (mut pid, mut net) = (false, false);
+    if let Some(linux) = &config.linux {
+        for ns in &linux.namespaces {
+            match ns.typ.as_str() {
+                "pid" => pid = true,
+                "network" => net = true,
+                other => {
+                    return Err(OciError::Invalid(format!(
+                        "linux namespace {other} not yet applied by backends (fail-closed)"
+                    )));
+                }
+            }
+        }
+    }
+    Ok((pid, net))
+}
+
 /// Load and validate `<bundle>/config.json` plus rootfs existence.
 /// Fail-closed: any missing/invalid field is an error, never a default.
 pub fn validate_bundle<P: AsRef<Path>>(bundle_dir: P) -> Result<ValidatedBundle> {
@@ -299,6 +321,22 @@ mod tests {
         write_bundle(td.path(), &bad, true);
         assert!(matches!(
             validate_bundle(td.path()),
+            Err(OciError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn oci_namespace_flags_map_and_reject_unsupported() {
+        let td = tempfile::tempdir().unwrap();
+        write_bundle(td.path(), VALID, true); // pid + network
+        let b = validate_bundle(td.path()).expect("valid");
+        assert_eq!(namespace_flags(&b.config).expect("flags"), (true, true));
+
+        let bad = VALID.replace("\"network\"", "\"mount\"");
+        write_bundle(td.path(), &bad, true);
+        let b2 = validate_bundle(td.path()).expect("known ns validates");
+        assert!(matches!(
+            namespace_flags(&b2.config),
             Err(OciError::Invalid(_))
         ));
     }

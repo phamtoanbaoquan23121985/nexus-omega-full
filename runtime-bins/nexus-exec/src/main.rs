@@ -124,6 +124,13 @@ fn main() {
                     eprintln!("ERROR: bundle process.args empty (fail-closed)");
                     process::exit(3);
                 }
+                let (pid_namespace, net_namespace) = match oci::namespace_flags(&v.config) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("ERROR: {e} (fail-closed)");
+                        process::exit(3);
+                    }
+                };
                 let Some(backend) = execution::backends::default_backend() else {
                     eprintln!("ERROR: no execution backend available on this platform");
                     process::exit(3);
@@ -145,8 +152,8 @@ fn main() {
                     workload: WorkloadSpec::Native {
                         executable: process.args[0].clone(),
                         args: process.args[1..].to_vec(),
-                        pid_namespace: false,
-                        net_namespace: false,
+                        pid_namespace,
+                        net_namespace,
                         no_new_privs: false,
                         // cwd validated inside rootfs by oci::validate_bundle.
                         cwd: v.cwd.clone(),
