@@ -46,6 +46,8 @@ pub struct Process {
     pub args: Vec<String>,
     #[serde(default)]
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -141,6 +143,18 @@ pub fn validate_bundle<P: AsRef<Path>>(bundle_dir: P) -> Result<ValidatedBundle>
             return Err(OciError::Invalid(
                 "process.args must not contain empty entries".into(),
             ));
+        }
+        for entry in &proc.env {
+            let valid = entry.contains('\0') == false
+                && entry
+                    .split_once('=')
+                    .map(|(k, _)| !k.is_empty())
+                    .unwrap_or(false);
+            if !valid {
+                return Err(OciError::Invalid(format!(
+                    "process.env entry must be KEY=VALUE with non-empty key: {entry:?}"
+                )));
+            }
         }
     }
     // cwd containment: container-absolute cwd is mapped under rootfs;
@@ -271,6 +285,17 @@ mod tests {
     fn oci_cwd_escape_fails() {
         let td = tempfile::tempdir().unwrap();
         let bad = VALID.replace("\"cwd\":\"/\"", "\"cwd\":\"/../../etc\"");
+        write_bundle(td.path(), &bad, true);
+        assert!(matches!(
+            validate_bundle(td.path()),
+            Err(OciError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn oci_env_bad_format_fails() {
+        let td = tempfile::tempdir().unwrap();
+        let bad = VALID.replace("\"cwd\":\"/\"", "\"cwd\":\"/\",\"env\":[\"NOEQUALS\"]");
         write_bundle(td.path(), &bad, true);
         assert!(matches!(
             validate_bundle(td.path()),

@@ -135,6 +135,7 @@ impl PlatformBackend for LinuxBackend {
                 net_namespace,
                 no_new_privs,
                 cwd,
+                env,
             } => {
                 let mut cmd = if pid_namespace || net_namespace {
                     let mut c = Command::new("unshare");
@@ -154,6 +155,13 @@ impl PlatformBackend for LinuxBackend {
                 };
                 if let Some(dir) = &cwd {
                     cmd.current_dir(dir);
+                }
+                for entry in &env {
+                    if let Some((k, v)) = entry.split_once('=') {
+                        if !k.is_empty() {
+                            cmd.env(k, v);
+                        }
+                    }
                 }
                 cmd.stdout(Stdio::null()).stderr(Stdio::null());
 

@@ -150,6 +150,7 @@ fn main() {
                         no_new_privs: false,
                         // cwd validated inside rootfs by oci::validate_bundle.
                         cwd: v.cwd.clone(),
+                        env: process.env.clone(),
                     },
                     budget: ResourceBudget {
                         memory_max_bytes: mem,
@@ -224,6 +225,12 @@ fn main() {
                         net_namespace: false,
                         no_new_privs: false,
                         cwd: None,
+                        env: ciu
+                            .execution
+                            .env
+                            .iter()
+                            .map(|(k, v)| format!("{k}={v}"))
+                            .collect(),
                     },
                     budget: ResourceBudget {
                         memory_max_bytes: ciu.resources.memory.limit,

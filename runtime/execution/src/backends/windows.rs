@@ -408,7 +408,7 @@ fn build_command_line(executable: &str, args: &[String]) -> Vec<u16> {
 /// Allowlisted environment block: prevents host secrets in the parent process
 /// environment from leaking into the workload. Each entry is NUL-terminated,
 /// block is double-NUL terminated.
-fn minimal_environment() -> Vec<u16> {
+fn minimal_environment(extra: &[String]) -> Vec<u16> {
     const ALLOW: &[&str] = &[
         "SystemRoot",
         "COMSPEC",
@@ -429,6 +429,19 @@ fn minimal_environment() -> Vec<u16> {
             // Each entry is NUL-terminated; block ends with an extra NUL (double-NUL).
             block.extend(to_utf16(&format!("{key}={value}")));
         }
+    }
+    // Requested workload env (validated KEY=VALUE upstream): layered on top
+    // of the allowlist, never inheriting unrelated host variables.
+    for entry in extra {
+        if entry.contains('\0')
+            || entry
+                .split_once('=')
+                .map(|(k, _)| k.is_empty())
+                .unwrap_or(true)
+        {
+            continue;
+        }
+        block.extend(to_utf16(entry));
     }
     block.push(0); // double-NUL terminator
     block
@@ -768,6 +781,7 @@ impl WindowsBackend {
                 executable,
                 args,
                 cwd,
+                env,
                 ..
             } => {
                 let report = capabilities_report();
@@ -782,7 +796,7 @@ impl WindowsBackend {
                 }
 
                 let mut command_line = build_command_line(&executable, &args);
-                let env_block = minimal_environment();
+                let env_block = minimal_environment(&env);
                 let cwd_utf16: Option<Vec<u16>> =
                     cwd.as_ref().map(|p| to_utf16(&p.display().to_string()));
                 let cwd_ptr: LPCWSTR = cwd_utf16.as_ref().map(|v| v.as_ptr()).unwrap_or(null());

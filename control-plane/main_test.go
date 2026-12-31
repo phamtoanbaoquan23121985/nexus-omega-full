@@ -185,6 +185,16 @@ func TestOciRunRealBundle(t *testing.T) {
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("oci run cwd code=%d body=%s", rec3.Code, rec3.Body.String())
 	}
+	// env entry from the bundle must reach the workload process.
+	cfgEnv := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","if defined NEXUS_OCI_ENV_TEST (exit /b 0) else (exit /b 9)"],"cwd":"/","env":["NEXUS_OCI_ENV_TEST=hello"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgEnv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec5 := httptest.NewRecorder()
+	ociRun(rec5, httptest.NewRequest(http.MethodPost, "/oci/run", strings.NewReader(`{"bundle":`+strconv.Quote(dir)+`}`)))
+	if rec5.Code != http.StatusOK {
+		t.Fatalf("oci run env code=%d body=%s", rec5.Code, rec5.Body.String())
+	}
 	cfgEsc := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"],"cwd":"/../../etc"}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgEsc), 0o644); err != nil {
 		t.Fatal(err)

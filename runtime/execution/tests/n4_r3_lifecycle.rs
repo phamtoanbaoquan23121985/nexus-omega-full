@@ -49,6 +49,7 @@ fn spawn_shell(script: &str, pid_namespace: bool) -> Box<dyn execution::core::Ex
             net_namespace: false,
             no_new_privs: true,
             cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget::default(),
@@ -128,6 +129,7 @@ fn n4_r3_at05_cgroup_kill_escalation() {
             net_namespace: false,
             no_new_privs: true,
             cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget {
@@ -277,6 +279,7 @@ fn n4_r3_at17_gpu_budget_fail_closed() {
             net_namespace: false,
             no_new_privs: true,
             cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy {
             tier: SecurityTier::Standard,

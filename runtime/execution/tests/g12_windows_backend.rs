@@ -29,6 +29,7 @@ fn req(
             net_namespace: false,
             no_new_privs: false,
             cwd: None,
+            env: Vec::new(),
         },
         budget,
         policy,
