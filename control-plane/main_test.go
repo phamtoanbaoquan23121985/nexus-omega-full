@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,48 @@ func TestHashAndRunRealExample(t *testing.T) {
 	runHandler(rec3, httptest.NewRequest(http.MethodGet, "/run?file="+tmp, nil))
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("run real CIU code=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+}
+
+func TestOciValidateRealBundle(t *testing.T) {
+	bin := os.Getenv("NEXUS_EXEC_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("nexus-exec binary not built (%v)", err)
+	}
+	execBin = bin
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["/bin/sh"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.NewReader(`{"bundle":` + strconv.Quote(dir) + `}`)
+	req := httptest.NewRequest(http.MethodPost, "/oci/validate", body)
+	rec := httptest.NewRecorder()
+	ociValidate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("oci validate code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Missing bundle must be rejected, not faked.
+	body2 := strings.NewReader(`{"bundle":` + strconv.Quote(filepath.Join(dir, "nope")) + `}`)
+	rec2 := httptest.NewRecorder()
+	ociValidate(rec2, httptest.NewRequest(http.MethodPost, "/oci/validate", body2))
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("oci validate missing bundle code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	// GET must be rejected.
+	rec3 := httptest.NewRecorder()
+	ociValidate(rec3, httptest.NewRequest(http.MethodGet, "/oci/validate", nil))
+	if rec3.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("oci validate GET code=%d", rec3.Code)
 	}
 }
 

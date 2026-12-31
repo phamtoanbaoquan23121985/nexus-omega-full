@@ -294,6 +294,7 @@ dependencies = [
  "ciu-spec",
  "clap",
  "execution",
+ "oci",
  "serde_json",
  "tracing-subscriber",
 ]

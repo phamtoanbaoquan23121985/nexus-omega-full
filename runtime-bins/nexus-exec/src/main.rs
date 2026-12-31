@@ -26,6 +26,8 @@ enum Commands {
     Run { file: PathBuf },
     /// Print the current platform backend's capabilities as JSON
     Capabilities,
+    /// Validate an OCI bundle directory (config.json + rootfs); execution not included
+    OciValidate { bundle: PathBuf },
 }
 
 fn main() {
@@ -89,6 +91,19 @@ fn main() {
             None => {
                 eprintln!("ERROR: no execution backend available on this platform");
                 process::exit(3);
+            }
+        },
+        Commands::OciValidate { bundle } => match oci::validate_bundle(&bundle) {
+            Ok(v) => {
+                println!(
+                    "{{\"valid\":true,\"oci_version\":{},\"rootfs\":{}}}",
+                    serde_json::to_string(&v.config.oci_version).unwrap(),
+                    serde_json::to_string(&v.rootfs_path.display().to_string()).unwrap()
+                );
+            }
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                process::exit(1);
             }
         },
         Commands::Run { file } => match load_from_file(&file) {

@@ -9,6 +9,7 @@
 //   GET /validate?file= -> runs `nexus-exec validate <file>`; 200 ok, 400 invalid, 502 runtime missing
 //   GET /hash?file=     -> runs `nexus-exec hash <file>`; returns canonical CIU identity
 //   GET /run?file=      -> runs `nexus-exec run <file>`; relays fail-closed exit 2 as 422 until spawn path wired
+//   POST /oci/validate  -> {"bundle":"<path>"}; runs `nexus-exec oci-validate <bundle>` (validation only, no execution)
 package main
 
 import (
@@ -118,6 +119,31 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ran", "output": out})
 }
 
+func ociValidate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
+		return
+	}
+	var body struct {
+		Bundle string `json:"bundle"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Bundle == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing bundle path"})
+		return
+	}
+	out, code, err := runNexus("oci-validate", body.Bundle)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code != 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"valid": false, "exit_code": code, "output": out})
+		return
+	}
+	var v json.RawMessage = json.RawMessage(out)
+	writeJSON(w, http.StatusOK, v)
+}
+
 func main() {
 	execBin = os.Getenv("NEXUS_EXEC_BIN")
 	if execBin == "" {
@@ -129,6 +155,7 @@ func main() {
 	mux.HandleFunc("/validate", validate)
 	mux.HandleFunc("/hash", hashHandler)
 	mux.HandleFunc("/run", runHandler)
+	mux.HandleFunc("/oci/validate", ociValidate)
 	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v
