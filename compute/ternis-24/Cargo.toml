@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ternis-spec",
+    "crates/ternis-codec",
+    "crates/ternis-core",
+    "crates/ternis-verify",
+    "crates/ternis-kernels",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+thiserror = "1.0"
+
+[profile.release]
+lto = true
+codegen-units = 1

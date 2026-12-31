@@ -1,0 +1,10 @@
+[package]
+name = "ternis-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TERNIS-24 scalar reference kernel and quantizer"
+
+[dependencies]
+ternis-spec = { path = "../ternis-spec" }
+thiserror = { workspace = true }

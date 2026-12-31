@@ -1,0 +1,16 @@
+[package]
+name = "ciu-spec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Computational Isolation Unit (CIU) Specification v0.1 for NEXUS Ω"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

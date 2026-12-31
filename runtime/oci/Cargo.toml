@@ -1,0 +1,11 @@
+[package]
+name = "oci"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ciu-spec = { path = "../ciu-spec" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }

@@ -1,0 +1,90 @@
+{
+  "ciuVersion": "0.1",
+  "identity": {
+    "name": "minimal-true",
+    "labels": {
+      "purpose": "smoke-test"
+    }
+  },
+  "execution": {
+    "type": "native",
+    "executable": "/bin/true",
+    "args": [],
+    "env": {},
+    "workingDir": "/",
+    "user": {
+      "uid": 0,
+      "gid": 0
+    },
+    "terminal": false
+  },
+  "isolation": {
+    "namespaces": {
+      "pid": true,
+      "mount": true,
+      "uts": true,
+      "ipc": true,
+      "user": true,
+      "cgroup": true,
+      "net": "none"
+    },
+    "seccomp": {
+      "profile": "default"
+    },
+    "landlock": {
+      "enabled": false,
+      "rules": []
+    },
+    "capabilities": {
+      "bounding": [],
+      "effective": [],
+      "permitted": [],
+      "inheritable": [],
+      "ambient": []
+    },
+    "noNewPrivileges": true,
+    "maskedPaths": [],
+    "readonlyPaths": []
+  },
+  "resources": {
+    "cpu": {},
+    "memory": {
+      "limit": 67108864
+    },
+    "io": {},
+    "gpu": {},
+    "pids": {
+      "limit": 64
+    }
+  },
+  "filesystem": {
+    "root": {
+      "type": "bind",
+      "contentId": "/",
+      "readonly": true
+    },
+    "mounts": [],
+    "overlays": []
+  },
+  "networking": {
+    "mode": "none"
+  },
+  "lifecycle": {
+    "restartPolicy": "never"
+  },
+  "accounting": {
+    "collectCpu": true,
+    "collectMemory": true,
+    "collectIo": true,
+    "collectNetwork": false
+  },
+  "integrity": {
+    "expectedKernelFeatures": [
+      "namespaces",
+      "cgroups_v2",
+      "seccomp",
+      "pidfd"
+    ],
+    "minKernelVersion": "5.10"
+  }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "ternis-spec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TERNIS-24 formal specification types and state tables"
+
+[dependencies]
+thiserror = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "ternis-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TERNIS-24 hardware kernels (AVX2/NEON/SVE/RVV) — skeleton only in v0.1"
+
+[dependencies]
+ternis-spec = { path = "../ternis-spec" }
+
+[dev-dependencies]
+ternis-codec = { path = "../ternis-codec" }

@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus-omega.dev/schemas/ciu-v0.1.schema.json",
+  "title": "CIU Specification v0.1",
+  "description": "Computational Isolation Unit for NEXUS Ω. Identity is SHA-256 of the canonical execution specification only.",
+  "type": "object",
+  "required": [
+    "ciuVersion",
+    "identity",
+    "execution",
+    "isolation",
+    "resources",
+    "filesystem"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ciuVersion": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "signature": { "type": "string" }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": ["type", "executable", "user"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["native", "oci", "microvm", "agent", "gpu"]
+        },
+        "executable": { "type": "string", "minLength": 1 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "workingDir": { "type": "string", "default": "/" },
+        "user": {
+          "type": "object",
+          "required": ["uid", "gid"],
+          "additionalProperties": false,
+          "properties": {
+            "uid": { "type": "integer", "minimum": 0 },
+            "gid": { "type": "integer", "minimum": 0 },
+            "additionalGids": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "terminal": { "type": "boolean", "default": false }
+      }
+    },
+    "isolation": {
+      "type": "object",
+      "required": ["namespaces", "seccomp", "capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "namespaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pid": { "type": "boolean", "default": true },
+            "mount": { "type": "boolean", "default": true },
+            "uts": { "type": "boolean", "default": true },
+            "ipc": { "type": "boolean", "default": true },
+            "user": { "type": "boolean", "default": true },
+            "cgroup": { "type": "boolean", "default": true },
+            "net": {
+              "oneOf": [
+                { "type": "boolean" },
+                { "type": "string", "enum": ["true", "host", "none"] }
+              ]
+            }
+          }
+        },
+        "seccomp": {
+          "type": "object",
+          "required": ["profile"],
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "enum": ["default", "strict", "custom"]
+            },
+            "customProfile": { "type": "string" }
+          }
+        },
+        "landlock": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "access"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "access": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bounding": { "type": "array", "items": { "type": "string" } },
+            "effective": { "type": "array", "items": { "type": "string" } },
+            "permitted": { "type": "array", "items": { "type": "string" } },
+            "inheritable": { "type": "array", "items": { "type": "string" } },
+            "ambient": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "noNewPrivileges": { "type": "boolean", "default": true },
+        "maskedPaths": { "type": "array", "items": { "type": "string" } },
+        "readonlyPaths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "object",
+          "properties": {
+            "shares": { "type": "integer" },
+            "quota": { "type": "integer" },
+            "period": { "type": "integer" },
+            "cpus": { "type": "string" },
+            "mems": { "type": "string" }
+          }
+        },
+        "memory": {
+          "type": "object",
+          "properties": {
+            "limit": { "type": "integer", "minimum": 1 },
+            "swap": { "type": "integer" },
+            "reservation": { "type": "integer" }
+          }
+        },
+        "io": { "type": "object" },
+        "gpu": { "type": "object" },
+        "pids": {
+          "type": "object",
+          "properties": {
+            "limit": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "filesystem": {
+      "type": "object",
+      "required": ["root"],
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "object",
+          "required": ["type", "contentId"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["content-graph", "oci-layers", "bind"]
+            },
+            "contentId": { "type": "string", "minLength": 1 },
+            "readonly": { "type": "boolean", "default": true }
+          }
+        },
+        "mounts": { "type": "array" },
+        "overlays": { "type": "array" }
+      }
+    },
+    "networking": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["none", "host", "cni", "isolated"],
+          "default": "none"
+        },
+        "interfaces": { "type": "array", "items": { "type": "string" } },
+        "dns": { "type": "object" },
+        "hosts": { "type": "object" }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": { "type": "integer", "minimum": 1 },
+        "restartPolicy": {
+          "type": "string",
+          "enum": ["never", "on-failure", "always"],
+          "default": "never"
+        },
+        "preStart": { "type": "array", "items": { "type": "string" } },
+        "postStop": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "accounting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "collectCpu": { "type": "boolean", "default": true },
+        "collectMemory": { "type": "boolean", "default": true },
+        "collectIo": { "type": "boolean", "default": true },
+        "collectNetwork": { "type": "boolean", "default": false }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "signature": { "type": "string" },
+        "expectedKernelFeatures": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "minKernelVersion": { "type": "string" }
+      }
+    }
+  }
+}

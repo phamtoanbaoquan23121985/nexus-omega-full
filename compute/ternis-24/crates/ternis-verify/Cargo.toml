@@ -1,0 +1,11 @@
+[package]
+name = "ternis-verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ternis-spec = { path = "../ternis-spec" }
+
+[dev-dependencies]
+ternis-codec = { path = "../ternis-codec" }
