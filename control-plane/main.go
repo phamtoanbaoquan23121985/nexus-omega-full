@@ -169,6 +169,25 @@ func ociRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ran", "output": out})
 }
 
+func inspectHandler(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	if file == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing file parameter"})
+		return
+	}
+	out, code, err := runNexus("inspect", "--json", file)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code != 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"exit_code": code, "output": out})
+		return
+	}
+	var v json.RawMessage = json.RawMessage(out)
+	writeJSON(w, http.StatusOK, v)
+}
+
 func main() {
 	execBin = os.Getenv("NEXUS_EXEC_BIN")
 	if execBin == "" {
@@ -182,6 +201,7 @@ func main() {
 	mux.HandleFunc("/run", runHandler)
 	mux.HandleFunc("/oci/validate", ociValidate)
 	mux.HandleFunc("/oci/run", ociRun)
+	mux.HandleFunc("/inspect", inspectHandler)
 	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v

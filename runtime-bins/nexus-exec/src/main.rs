@@ -19,7 +19,12 @@ enum Commands {
     /// Validate a CIU specification
     Validate { file: PathBuf },
     /// Inspect a CIU (pretty print + identity)
-    Inspect { file: PathBuf },
+    Inspect {
+        file: PathBuf,
+        /// Emit machine-readable JSON instead of pretty text
+        #[arg(long)]
+        json: bool,
+    },
     /// Compute the content-addressed identity of a CIU
     Hash { file: PathBuf },
     /// Run a CIU (Phase 1 skeleton — not yet fully implemented)
@@ -49,9 +54,23 @@ fn main() {
                 process::exit(1);
             }
         },
-        Commands::Inspect { file } => match load_from_file(&file) {
+        Commands::Inspect { file, json } => match load_from_file(&file) {
             Ok(ciu) => match compute_identity(&ciu) {
                 Ok(id) => {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "identity": id,
+                                "name": ciu.identity.name,
+                                "executable": ciu.execution.executable,
+                                "type": format!("{:?}", ciu.execution.r#type),
+                                "rootfs_type": format!("{:?}", ciu.filesystem.root.r#type),
+                                "rootfs_content_id": ciu.filesystem.root.content_id,
+                            })
+                        );
+                        return;
+                    }
                     println!("Identity: {}", id);
                     println!("Name: {:?}", ciu.identity.name);
                     println!("Executable: {}", ciu.execution.executable);

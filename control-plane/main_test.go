@@ -219,6 +219,30 @@ func TestOciRunRealBundle(t *testing.T) {
 	}
 }
 
+func TestInspectRealExample(t *testing.T) {
+	bin := os.Getenv("NEXUS_EXEC_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("nexus-exec binary not built (%v)", err)
+	}
+	execBin = bin
+	example := filepath.Join("..", "examples", "minimal.ciu.json")
+	rec := httptest.NewRecorder()
+	inspectHandler(rec, httptest.NewRequest(http.MethodGet, "/inspect?file="+example, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inspect code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "sha256:876eb8311029cbeadf731ed6841c77f8388dd35385104ebad0a4929051504d9e") {
+		t.Fatalf("inspect identity mismatch: %s", body)
+	}
+	if !strings.Contains(body, `"executable":"/bin/true"`) {
+		t.Fatalf("inspect executable mismatch: %s", body)
+	}
+}
+
 func TestValidateMissingFileParam(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/validate", nil)
 	rec := httptest.NewRecorder()
