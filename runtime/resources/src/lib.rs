@@ -12,6 +12,8 @@
 //! - Uses `unlinkat(AT_REMOVEDIR)` with `EBUSY` retries and refuses to remove a unit
 //!   that still has live PIDs in `cgroup.procs` (never uses recursive deletion).
 
+#![cfg(target_os = "linux")]
+
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read};

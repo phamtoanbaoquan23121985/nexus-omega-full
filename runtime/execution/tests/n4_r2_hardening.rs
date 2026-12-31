@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N4-R2 — Resource and Process Tree Hardening Tests (`N4-R2-AT01` .. `N4-R2-AT11`).
 //! (`N4-R2-AT12` is verified by the N3 regression suite in `scripts/ci_gate.sh`.)
 

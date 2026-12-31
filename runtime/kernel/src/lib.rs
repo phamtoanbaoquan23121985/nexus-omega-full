@@ -1,5 +1,7 @@
 //! Linux kernel capability probing, `no_new_privs`, `rlimit`, and `seccomp-BPF` wrappers.
 
+#![cfg(target_os = "linux")]
+
 use std::fs;
 use std::io;
 use std::path::Path;

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N3 — Real Linux Process Isolation Acceptance Tests (N3-AT01 .. N3-AT10)
 //!
 //! All tests run real child processes against the host Linux kernel (no mocks).

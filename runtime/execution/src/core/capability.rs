@@ -49,4 +49,6 @@ pub struct BackendCapabilities {
     pub pid_limit: CapabilityDescriptor,
     pub resource_controller: CapabilityDescriptor,
     pub gpu_limit: CapabilityDescriptor,
+    /// Whether the backend can apply a least-privilege execution token to the child.
+    pub identity_restriction: CapabilityDescriptor,
 }

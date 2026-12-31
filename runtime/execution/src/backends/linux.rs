@@ -108,6 +108,11 @@ impl PlatformBackend for LinuxBackend {
                 true,
                 "GPU execution locked until Phase N4+ hardware validation",
             ),
+            identity_restriction: CapabilityDescriptor::new(
+                ResourceEnforcement::BestEffort,
+                false,
+                "rootless user namespace when requested; no Windows-style restricted token",
+            ),
         }
     }
 

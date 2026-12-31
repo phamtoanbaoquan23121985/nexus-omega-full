@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N4-R3 Lifecycle Integrity, Capability Isolation & Contract Consistency Tests.
 //!
 //! Tests requiring a writable delegated cgroups v2 subtree are marked `#[ignore]`
@@ -29,6 +30,11 @@ fn base_caps(
         pid_limit: CapabilityDescriptor::new(pid_limit, false, "test"),
         resource_controller: CapabilityDescriptor::new(resource_controller, false, "test"),
         gpu_limit: CapabilityDescriptor::new(gpu_limit, true, "test"),
+        identity_restriction: CapabilityDescriptor::new(
+            ResourceEnforcement::BestEffort,
+            false,
+            "test",
+        ),
     }
 }
 

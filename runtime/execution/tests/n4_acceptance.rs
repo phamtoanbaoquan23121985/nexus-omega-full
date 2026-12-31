@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N4 Remediation — 14 Independently Identifiable Acceptance Tests (`N4-AT01` .. `N4-AT14`).
 //! (`N4-AT15` is verified by the full N3 regression suite in `scripts/ci_gate.sh`.)
 
