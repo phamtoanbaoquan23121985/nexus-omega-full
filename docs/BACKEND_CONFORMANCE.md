@@ -23,7 +23,7 @@ NOT IMPLEMENTED = no code.
 
 | Backend | Status | Note |
 |---|---|---|
-| OCI | VALIDATION IMPLEMENTED / EXECUTION NOT IMPLEMENTED | `runtime/oci` validates `config.json` + rootfs (6 tests passing); no spawn/lifecycle path yet |
+| OCI | VALIDATION + SPAWN SLICE IMPLEMENTED / MOUNT NOT IMPLEMENTED | `runtime/oci` validates bundle; `nexus-exec oci-run` spawns via platform backend (exit code propagates, Go test 422/200). Rootfs mount/cwd/namespaces from bundle are **not** applied yet |
 | WASM | NOT IMPLEMENTED | No runtime integrated; do not claim support |
 | MicroVM | NOT IMPLEMENTED | No Firecracker-equivalent integration; host prereqs unverified |
 | macOS | NOT IMPLEMENTED | No backend code; Linux/Windows claims must not be reused |

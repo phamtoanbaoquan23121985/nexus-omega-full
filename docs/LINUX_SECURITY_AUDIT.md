@@ -50,6 +50,23 @@ Linux suites were excluded by cfg, **not** skipped silently and **not** counted 
   fail-closed profile evaluation (4 unit tests passing on Windows host).
   Linux runtime behavior remains BLOCKED until suites run on a Linux host.
 
+## Defects found and fixed in code (2026-12-31 session)
+
+| ID | Defect | Fix | Test evidence |
+|----|--------|-----|---------------|
+| D1 | `n4_r3_at01/at02`: pid-file verification was conditional (`if let Ok(...)`) — missing evidence silently PASSED | Mandatory `expect()` on read + parse; missing pid-file now FAILS the test | BLOCKED (Linux-only test; not run on this Windows host) |
+| D2 | `resources::kill_unit`: silently returned `Ok` when `cgroup.kill` absent — callers believed escalation happened | Returns `CgroupUnavailable` error when `cgroup.kill` is missing | BLOCKED (Linux-only) |
+| D3 | `resources::cleanup_unit`: live-PID check skipped silently if `cgroup.procs` open failed, proceeding toward removal | Open failure now propagates (`?`) and aborts cleanup | BLOCKED (Linux-only) |
+
+Regression command for a Linux host (must be run before marking VERIFIED):
+
+```bash
+cargo test -p execution --test n4_r3_lifecycle --test n4_acceptance --test n4_r2_hardening
+cargo test -p resources --test n3_1_cgroup --test n3_1_c_security
+cargo test -p isolation --test n3_acceptance
+bash scripts/ci_gate.sh
+```
+
 ## Verified on this host (Windows)
 
 - `cargo check --workspace --all-targets` — clean
