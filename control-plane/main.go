@@ -188,6 +188,46 @@ func inspectHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// stateHandler distinguishes desired state (from the CIU spec) from actual
+// state (live backend capabilities). No instance tracking exists yet, so
+// actual_state reports backend capability only — never fabricated instances.
+func stateHandler(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	if file == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing file parameter"})
+		return
+	}
+	inspectOut, code, err := runNexus("inspect", "--json", file)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if code != 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"exit_code": code, "output": inspectOut})
+		return
+	}
+	capsOut, code2, err := runNexus("capabilities")
+	if err != nil || code2 != 0 {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "capabilities unavailable", "output": capsOut})
+		return
+	}
+	var desired, actual json.RawMessage
+	if err := json.Unmarshal([]byte(inspectOut), &desired); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "bad inspect json"})
+		return
+	}
+	if err := json.Unmarshal([]byte(capsOut), &actual); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "bad capabilities json"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"desired_state": desired,
+		"actual_state":  actual,
+		"instances_tracked": 0,
+		"note":            "stateless relay: desired=CIU spec, actual=live backend capabilities; no instance registry yet",
+	})
+}
+
 func main() {
 	execBin = os.Getenv("NEXUS_EXEC_BIN")
 	if execBin == "" {
@@ -202,6 +242,7 @@ func main() {
 	mux.HandleFunc("/oci/validate", ociValidate)
 	mux.HandleFunc("/oci/run", ociRun)
 	mux.HandleFunc("/inspect", inspectHandler)
+	mux.HandleFunc("/state", stateHandler)
 	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v

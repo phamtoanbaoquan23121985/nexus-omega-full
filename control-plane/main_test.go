@@ -243,6 +243,29 @@ func TestInspectRealExample(t *testing.T) {
 	}
 }
 
+func TestStateDesiredVsActual(t *testing.T) {
+	bin := os.Getenv("NEXUS_EXEC_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("nexus-exec binary not built (%v)", err)
+	}
+	execBin = bin
+	example := filepath.Join("..", "examples", "minimal.ciu.json")
+	rec := httptest.NewRecorder()
+	stateHandler(rec, httptest.NewRequest(http.MethodGet, "/state?file="+example, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("state code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"desired_state"`, `"actual_state"`, "sha256:876eb8311029cbeadf731ed6841c77f8388dd35385104ebad0a4929051504d9e", `"backend_name"`, `"instances_tracked":0`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("state body missing %q: %s", want, body)
+		}
+	}
+}
+
 func TestValidateMissingFileParam(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/validate", nil)
 	rec := httptest.NewRecorder()
