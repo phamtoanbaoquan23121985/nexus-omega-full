@@ -13,6 +13,7 @@ fn apf3_discovers_valid_manifest_and_rejects_corrupt_files() {
         publisher: "nexus".into(),
         category: PluginCategory::Runtime,
         capabilities: vec!["runtime.linux".into()],
+        dependencies: vec![],
         signature_hex: None,
     };
     fs::write(

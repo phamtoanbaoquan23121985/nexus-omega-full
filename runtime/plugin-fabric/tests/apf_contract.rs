@@ -50,6 +50,7 @@ fn manifest(id: &str, cap: &str) -> NxpManifest {
         publisher: "nexus-official".into(),
         category: PluginCategory::Compute,
         capabilities: vec![cap.into()],
+        dependencies: vec![],
         signature_hex: None,
     }
 }

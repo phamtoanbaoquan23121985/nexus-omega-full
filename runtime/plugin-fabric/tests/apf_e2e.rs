@@ -25,6 +25,7 @@ fn apf_full_end_to_end_cycle_on_real_linux() {
         publisher: "nexus-local".into(),
         category: PluginCategory::Runtime,
         capabilities: vec!["exec.native".into()],
+        dependencies: vec![],
         signature_hex: None,
     };
     let expected_digest = manifest.identity_digest();

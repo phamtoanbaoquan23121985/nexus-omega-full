@@ -7,13 +7,25 @@
 //! - Adaptive binding fails closed if no eligible plugin satisfies policy and capabilities.
 
 pub mod discovery;
+pub mod resolver;
 pub mod trust;
 
-use execution::core::{validate_policy, BackendCapabilities, ExecutionPolicy, ResourceBudget};
+use execution::core::{
+    hellgate_evaluate, validate_policy, BackendCapabilities, ExecutionPolicy, HellgateProfile,
+    ResourceBudget,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
+
+/// Reserved capabilities that no plugin may ever declare or request.
+const FORBIDDEN_CAPABILITIES: &[&str] = &[
+    "hellgate.bypass",
+    "policy.mutate",
+    "policy.override",
+    "core.policy.write",
+];
 
 #[derive(Error, Debug)]
 pub enum ApfError {
@@ -37,6 +49,24 @@ pub enum ApfError {
         plugin_id: String,
         capability: String,
     },
+
+    #[error("plugin '{plugin_id}' is missing required dependency '{dependency}'")]
+    MissingDependency {
+        plugin_id: String,
+        dependency: String,
+    },
+
+    #[error("cyclic plugin dependency detected: {}", cycle.join(" -> "))]
+    CyclicDependency { cycle: Vec<String> },
+
+    #[error("plugin '{plugin_id}' declared forbidden reserved capability '{capability}'")]
+    ForbiddenCapability {
+        plugin_id: String,
+        capability: String,
+    },
+
+    #[error("HELLGATE denied plugin '{plugin_id}': {reason}")]
+    HellgateDenied { plugin_id: String, reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, ApfError>;
@@ -71,6 +101,8 @@ pub struct NxpManifest {
     pub publisher: String,
     pub category: PluginCategory,
     pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
     pub signature_hex: Option<String>,
 }
 
@@ -89,6 +121,14 @@ impl NxpManifest {
                 "capabilities must not be empty".into(),
             ));
         }
+        for cap in &self.capabilities {
+            if FORBIDDEN_CAPABILITIES.contains(&cap.as_str()) {
+                return Err(ApfError::ForbiddenCapability {
+                    plugin_id: self.id.clone(),
+                    capability: cap.clone(),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -106,6 +146,15 @@ impl NxpManifest {
             h.update(b"|");
             h.update(cap.as_bytes());
         }
+        if !self.dependencies.is_empty() {
+            h.update(b"|deps:");
+            let mut sorted_deps: Vec<&String> = self.dependencies.iter().collect();
+            sorted_deps.sort();
+            for dep in sorted_deps {
+                h.update(b"|");
+                h.update(dep.as_bytes());
+            }
+        }
         hex::encode(h.finalize())
     }
 }
@@ -116,6 +165,8 @@ pub struct PluginRecord {
     pub state: PluginState,
     pub probed_capabilities: Option<BackendCapabilities>,
     pub trust_score: u8,
+    pub quarantine_reason: Option<String>,
+    pub failure_count: u32,
 }
 
 /// Binding request evaluated by Adaptive Binding (APF-5).
@@ -150,6 +201,8 @@ impl PluginRegistry {
                 state: PluginState::Declared,
                 probed_capabilities: None,
                 trust_score: 0,
+                quarantine_reason: None,
+                failure_count: 0,
             },
         );
         Ok(())
@@ -201,13 +254,80 @@ impl PluginRegistry {
         Ok(())
     }
 
+    /// Automatically quarantine a plugin after a probe failure and cascade
+    /// quarantine to any dependent `Available` plugins. `Revoked` remains terminal.
+    pub fn record_probe_failure(&mut self, id: &str, reason: impl Into<String>) -> Result<()> {
+        self.quarantine_with_cascade(id, format!("probe failure: {}", reason.into()))
+    }
+
+    /// Automatically quarantine a plugin after an execution failure and cascade
+    /// quarantine to any dependent `Available` plugins. `Revoked` remains terminal.
+    pub fn record_execution_failure(&mut self, id: &str, reason: impl Into<String>) -> Result<()> {
+        self.quarantine_with_cascade(id, format!("execution failure: {}", reason.into()))
+    }
+
+    fn quarantine_with_cascade(&mut self, id: &str, reason: String) -> Result<()> {
+        let rec = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| ApfError::NotFound(id.into()))?;
+        if rec.state == PluginState::Revoked {
+            return Err(ApfError::IllegalTransition {
+                from: PluginState::Revoked,
+                to: PluginState::Quarantined,
+            });
+        }
+        rec.failure_count = rec.failure_count.saturating_add(1);
+        rec.quarantine_reason = Some(reason.clone());
+        rec.state = PluginState::Quarantined;
+
+        let dependents = resolver::dependents_of(self, id);
+        for dep_id in dependents {
+            if let Some(dep_rec) = self.plugins.get_mut(&dep_id) {
+                if dep_rec.state == PluginState::Available {
+                    dep_rec.state = PluginState::Quarantined;
+                    dep_rec.quarantine_reason = Some(format!(
+                        "cascaded quarantine: dependency '{id}' quarantined ({reason})"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Explicitly recover a `Quarantined` plugin back to `Verified`, clearing its
+    /// quarantine reason and requiring a fresh probe before becoming `Available` again.
+    /// `Revoked` plugins remain strictly terminal.
+    pub fn recover_from_quarantine(&mut self, id: &str) -> Result<()> {
+        let rec = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| ApfError::NotFound(id.into()))?;
+        if rec.state != PluginState::Quarantined {
+            return Err(ApfError::IllegalTransition {
+                from: rec.state,
+                to: PluginState::Verified,
+            });
+        }
+        rec.state = PluginState::Verified;
+        rec.quarantine_reason = None;
+        rec.probed_capabilities = None;
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Option<&PluginRecord> {
         self.plugins.get(id)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &PluginRecord)> {
+        self.plugins.iter()
+    }
+
     /// APF-5: Select the highest-trust `Available` plugin whose *probed* capabilities
-    /// satisfy the requested capability, policy, and resource budget. Fails closed otherwise.
+    /// satisfy the requested capability, policy, HELLGATE profile, and resource budget.
+    /// Fails closed otherwise.
     pub fn bind(&self, req: &BindingRequest) -> Result<&PluginRecord> {
+        let hellgate_profile = HellgateProfile::for_tier(req.policy.tier);
         self.plugins
             .values()
             .filter(|rec| rec.state == PluginState::Available)
@@ -222,6 +342,7 @@ impl PluginRegistry {
                     return false;
                 };
                 validate_policy(caps, &req.policy, &req.budget).is_ok()
+                    && hellgate_evaluate(&hellgate_profile, caps).is_ok()
             })
             .max_by_key(|rec| rec.trust_score)
             .ok_or_else(|| ApfError::NoEligiblePlugin {
