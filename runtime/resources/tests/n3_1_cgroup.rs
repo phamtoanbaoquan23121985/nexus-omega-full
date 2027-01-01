@@ -175,3 +175,57 @@ fn n3_1_at09_cgroup_cleanup() {
     cg.cleanup_unit(&unit).unwrap();
     assert!(!unit.exists());
 }
+
+/// Real kernel delegated cgroup v2 concurrent cleanup test (separate from filesystem fixture).
+#[test]
+#[ignore = "requires delegated cgroup v2 host (set NEXUS_DELEGATED_CGROUP)"]
+fn n3_1_c_real_at10_concurrent_cleanup() {
+    use std::sync::Arc;
+    use std::thread;
+
+    let cg = Arc::new(delegated_controller());
+    let unit = cg.create_unique_unit("n3_1_c_real_at10").unwrap();
+    assert!(unit.exists());
+
+    let cg1 = Arc::clone(&cg);
+    let u1 = unit.clone();
+    let t1 = thread::spawn(move || cg1.cleanup_unit(&u1));
+
+    let cg2 = Arc::clone(&cg);
+    let u2 = unit.clone();
+    let t2 = thread::spawn(move || cg2.cleanup_unit(&u2));
+
+    t1.join().unwrap().expect("thread 1 cleanup");
+    t2.join().unwrap().expect("thread 2 cleanup");
+    assert!(!unit.exists(), "real cgroup unit must be removed");
+}
+
+/// Real kernel delegated cgroup v2 descendant containment test (separate from filesystem fixture).
+#[test]
+#[ignore = "requires delegated cgroup v2 host (set NEXUS_DELEGATED_CGROUP)"]
+fn n3_1_c_real_at11_descendant_containment() {
+    let cg = delegated_controller();
+    let unit = cg.create_unique_unit("n3_1_c_real_at11").unwrap();
+
+    // Spawn a leader that spawns a sleeping descendant and immediately exits.
+    let mut child = cg
+        .spawn_in_unit(&unit, "/bin/sh", &["-c", "sleep 30 & exit 0"])
+        .expect("spawn in real cgroup");
+    let _ = child.wait().expect("wait leader");
+
+    // While the descendant is still alive in the cgroup, cleanup MUST refuse with UnitNotEmpty.
+    assert!(
+        matches!(
+            cg.cleanup_unit(&unit),
+            Err(resources::ResourceError::UnitNotEmpty { .. })
+        ),
+        "cleanup must refuse while descendant lives in real cgroup"
+    );
+
+    // Terminate all remaining tasks in the real cgroup and verify cleanup succeeds.
+    cg.kill_unit(&unit).expect("kill_unit");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    cg.cleanup_unit(&unit)
+        .expect("cleanup after process tree exits");
+    assert!(!unit.exists(), "real cgroup unit must be removed");
+}
