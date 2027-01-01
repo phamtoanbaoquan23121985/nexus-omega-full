@@ -8,6 +8,7 @@ members = [
     "runtime/execution",
     "runtime/ternis-adapter",
     "runtime/capability-fabric",
+    "runtime/plugin-fabric",
     "runtime/qapi",
     "runtime/oci",
     "runtime-bins/nexus-exec",
