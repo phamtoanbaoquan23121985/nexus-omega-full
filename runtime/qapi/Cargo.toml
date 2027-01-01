@@ -1,0 +1,12 @@
+[package]
+name = "qapi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+capability-fabric = { path = "../capability-fabric" }
+execution = { path = "../execution" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
