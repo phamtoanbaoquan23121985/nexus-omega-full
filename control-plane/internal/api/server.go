@@ -76,11 +76,27 @@ func NewServer(cfg Config) *Server {
 	}
 
 	var h http.Handler = mux
-	h = auth.BearerAuth(cfg.APIToken, h)
+	h = auth.TenantOrAdminAuth(cfg.APIToken, ledgerAuthAdapter{ledger: ledger}, h)
 	h = rl.Middleware(h)
 	h = auth.AuditLog(cfg.Logger, h)
 	s.handler = h
 	return s
+}
+
+type ledgerAuthAdapter struct {
+	ledger *billing.Ledger
+}
+
+func (a ledgerAuthAdapter) AuthenticateKey(plaintext string) (auth.Principal, error) {
+	rec, err := a.ledger.Authenticate(plaintext)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	return auth.Principal{
+		Kind:     "tenant",
+		TenantID: rec.TenantID,
+		KeyID:    rec.ID,
+	}, nil
 }
 
 // Handler returns the fully wrapped http.Handler.
@@ -276,6 +292,11 @@ type issueKeyRequest struct {
 }
 
 func (s *Server) handleIssueKey(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok || !p.IsAdmin() {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "admin privileges required to issue api keys", "")
+		return
+	}
 	var req issueKeyRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes))
 	if err := dec.Decode(&req); err != nil {
@@ -297,7 +318,21 @@ func (s *Server) handleIssueKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		auth.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing principal", "")
+		return
+	}
 	id := r.PathValue("id")
+	owner, exists := s.ledger.KeyOwner(id)
+	if !exists {
+		auth.WriteError(w, http.StatusNotFound, "not_found", billing.ErrInvalidKey.Error(), "")
+		return
+	}
+	if !auth.CanAccessTenant(p, owner) {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "cannot revoke key owned by another tenant", "")
+		return
+	}
 	if err := s.ledger.RevokeKey(id); err != nil {
 		auth.WriteError(w, http.StatusNotFound, "not_found", err.Error(), "")
 		return
@@ -309,7 +344,16 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		auth.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing principal", "")
+		return
+	}
 	tenant := r.PathValue("tenant")
+	if !auth.CanAccessTenant(p, tenant) {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "cannot read usage for another tenant", "")
+		return
+	}
 	writeJSON(w, http.StatusOK, s.ledger.Snapshot(tenant))
 }
 
@@ -320,7 +364,16 @@ type recordUsageRequest struct {
 }
 
 func (s *Server) handleRecordUsage(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		auth.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing principal", "")
+		return
+	}
 	tenant := r.PathValue("tenant")
+	if !auth.CanAccessTenant(p, tenant) {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "cannot record usage for another tenant", "")
+		return
+	}
 	var req recordUsageRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes))
 	if err := dec.Decode(&req); err != nil {

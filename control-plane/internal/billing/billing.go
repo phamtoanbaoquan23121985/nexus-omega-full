@@ -137,6 +137,17 @@ func (l *Ledger) RevokeKey(keyID string) error {
 	return nil
 }
 
+// KeyOwner returns the tenantID that owns keyID, or false if the key does not exist.
+func (l *Ledger) KeyOwner(keyID string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rec, ok := l.keys[keyID]
+	if !ok {
+		return "", false
+	}
+	return rec.TenantID, true
+}
+
 // Record atomically checks the tenant quota and records usage.
 // Fails closed with ErrQuotaExceeded if the delta would exceed configured limits.
 func (l *Ledger) Record(tenantID string, executions, cpuMicros, memByteSeconds int64) error {

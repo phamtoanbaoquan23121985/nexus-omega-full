@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
@@ -53,6 +54,75 @@ func BearerAuth(token string, next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// Principal identifies an authenticated caller (either admin or scoped to a single tenant).
+type Principal struct {
+	Kind     string // "admin" or "tenant"
+	TenantID string
+	KeyID    string
+}
+
+// IsAdmin returns true only for the global admin principal.
+func (p Principal) IsAdmin() bool {
+	return p.Kind == "admin"
+}
+
+type principalCtxKey struct{}
+
+// PrincipalFromContext retrieves the authenticated Principal attached by TenantOrAdminAuth.
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalCtxKey{}).(Principal)
+	return p, ok
+}
+
+// CanAccessTenant returns true if p is an admin or strictly owns targetTenant.
+// Fails closed on empty tenant IDs or unknown principal kinds.
+func CanAccessTenant(p Principal, targetTenant string) bool {
+	if p.IsAdmin() {
+		return true
+	}
+	return p.Kind == "tenant" && p.TenantID != "" && targetTenant != "" && p.TenantID == targetTenant
+}
+
+// KeyAuthenticator resolves a plaintext tenant API key into a Principal.
+type KeyAuthenticator interface {
+	AuthenticateKey(plaintext string) (Principal, error)
+}
+
+// TenantOrAdminAuth authenticates requests using either the static admin bearer token
+// or a tenant API key verified via keys. Fails closed with 401 when unconfigured or invalid.
+func TenantOrAdminAuth(adminToken string, keys KeyAuthenticator, next http.Handler) http.Handler {
+	expectedAdmin := []byte(adminToken)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/ready" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		hdr := r.Header.Get("Authorization")
+		if hdr == "" || !strings.HasPrefix(hdr, "Bearer ") {
+			WriteError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token", "")
+			return
+		}
+		provided := strings.TrimPrefix(hdr, "Bearer ")
+		if provided == "" {
+			WriteError(w, http.StatusUnauthorized, "unauthorized", "empty bearer token", "")
+			return
+		}
+		if len(expectedAdmin) > 0 && subtle.ConstantTimeCompare([]byte(provided), expectedAdmin) == 1 {
+			ctx := context.WithValue(r.Context(), principalCtxKey{}, Principal{Kind: "admin"})
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		if keys != nil {
+			if p, err := keys.AuthenticateKey(provided); err == nil && p.Kind == "tenant" && p.TenantID != "" {
+				ctx := context.WithValue(r.Context(), principalCtxKey{}, p)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+		}
+		WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid or revoked credentials", "")
 	})
 }
 
