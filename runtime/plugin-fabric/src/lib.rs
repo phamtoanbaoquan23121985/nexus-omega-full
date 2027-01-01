@@ -6,6 +6,8 @@
 //! - `QUARANTINED` and `REVOKED` plugins are never eligible for binding.
 //! - Adaptive binding fails closed if no eligible plugin satisfies policy and capabilities.
 
+pub mod discovery;
+
 use execution::core::{validate_policy, BackendCapabilities, ExecutionPolicy, ResourceBudget};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,6 +30,12 @@ pub enum ApfError {
 
     #[error("plugin manifest validation failed: {0}")]
     InvalidManifest(String),
+
+    #[error("plugin '{plugin_id}' is not authorized for capability '{capability}'")]
+    Unauthorized {
+        plugin_id: String,
+        capability: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, ApfError>;
