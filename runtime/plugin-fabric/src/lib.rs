@@ -7,6 +7,7 @@
 //! - Adaptive binding fails closed if no eligible plugin satisfies policy and capabilities.
 
 pub mod discovery;
+pub mod trust;
 
 use execution::core::{validate_policy, BackendCapabilities, ExecutionPolicy, ResourceBudget};
 use serde::{Deserialize, Serialize};
