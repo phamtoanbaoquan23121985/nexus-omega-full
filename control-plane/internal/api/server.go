@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/auth"
+	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/billing"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/store"
 )
 
@@ -24,6 +25,7 @@ const (
 // Config configures the HTTP control plane server.
 type Config struct {
 	Store       *store.Store
+	Ledger      *billing.Ledger
 	APIToken    string
 	RateLimiter *auth.RateLimiter
 	Logger      *slog.Logger
@@ -32,14 +34,20 @@ type Config struct {
 // Server serves the NEXUS Ω versioned REST API.
 type Server struct {
 	store    *store.Store
+	ledger   *billing.Ledger
 	apiToken string
 	handler  http.Handler
 }
 
 // NewServer builds the HTTP router and wraps it with audit logging, rate limiting, and auth.
 func NewServer(cfg Config) *Server {
+	ledger := cfg.Ledger
+	if ledger == nil {
+		ledger = billing.NewLedger()
+	}
 	s := &Server{
 		store:    cfg.Store,
+		ledger:   ledger,
 		apiToken: cfg.APIToken,
 	}
 
@@ -57,6 +65,10 @@ func NewServer(cfg Config) *Server {
 	mux.HandleFunc("GET /v1/executions/{id}/events", s.handleGetEvents)
 	mux.HandleFunc("GET /v1/executions/{id}/stats", s.handleGetStats)
 	mux.HandleFunc("GET /v1/executions/{id}/evidence", s.handleGetEvidence)
+	mux.HandleFunc("POST /v1/keys", s.handleIssueKey)
+	mux.HandleFunc("POST /v1/keys/{id}/revoke", s.handleRevokeKey)
+	mux.HandleFunc("GET /v1/usage/{tenant}", s.handleGetUsage)
+	mux.HandleFunc("POST /v1/usage/{tenant}/record", s.handleRecordUsage)
 
 	rl := cfg.RateLimiter
 	if rl == nil {
@@ -256,4 +268,72 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 	default:
 		auth.WriteError(w, http.StatusInternalServerError, "store_error", "internal store error", err.Error())
 	}
+}
+
+type issueKeyRequest struct {
+	TenantID string        `json:"tenant_id"`
+	Quota    billing.Quota `json:"quota"`
+}
+
+func (s *Server) handleIssueKey(w http.ResponseWriter, r *http.Request) {
+	var req issueKeyRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
+		return
+	}
+	rec, secret, err := s.ledger.IssueKey(req.TenantID, req.Quota)
+	if err != nil {
+		auth.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"key_id":     rec.ID,
+		"tenant_id":  rec.TenantID,
+		"quota":      rec.Quota,
+		"api_key":    secret,
+		"created_at": rec.CreatedAt,
+	})
+}
+
+func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.ledger.RevokeKey(id); err != nil {
+		auth.WriteError(w, http.StatusNotFound, "not_found", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key_id":  id,
+		"revoked": true,
+	})
+}
+
+func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
+	tenant := r.PathValue("tenant")
+	writeJSON(w, http.StatusOK, s.ledger.Snapshot(tenant))
+}
+
+type recordUsageRequest struct {
+	Executions        int64 `json:"executions"`
+	CPUMicros         int64 `json:"cpu_micros"`
+	MemoryByteSeconds int64 `json:"memory_byte_seconds"`
+}
+
+func (s *Server) handleRecordUsage(w http.ResponseWriter, r *http.Request) {
+	tenant := r.PathValue("tenant")
+	var req recordUsageRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
+		return
+	}
+	if err := s.ledger.Record(tenant, req.Executions, req.CPUMicros, req.MemoryByteSeconds); err != nil {
+		if errors.Is(err, billing.ErrQuotaExceeded) {
+			auth.WriteError(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(), "")
+			return
+		}
+		auth.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.ledger.Snapshot(tenant))
 }
