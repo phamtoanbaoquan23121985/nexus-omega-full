@@ -1,0 +1,18 @@
+services:
+  nexusd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.nexus
+    container_name: nexus-omega-control-plane
+    restart: unless-stopped
+    user: "nexus"
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "test -x /usr/local/bin/nexusd && test -x /usr/local/bin/nexus-exec"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

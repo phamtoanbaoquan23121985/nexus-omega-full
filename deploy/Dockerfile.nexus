@@ -1,0 +1,25 @@
+# Multi-stage build for NEXUS Omega (`nexus-exec` + `nexusd`).
+# Docker is used ONLY as an optional packaging target, never as a core runtime dependency.
+
+FROM rust:1.85-bookworm AS rust-builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY runtime ./runtime
+COPY runtime-bins ./runtime-bins
+COPY compute ./compute
+RUN cargo build --release -p nexus-exec
+
+FROM golang:1.24-bookworm AS go-builder
+WORKDIR /src/control-plane
+COPY control-plane/go.mod ./
+COPY control-plane/cmd ./cmd
+COPY control-plane/internal ./internal
+RUN CGO_ENABLED=0 go build -o /out/nexusd ./cmd/nexusd
+
+FROM debian:bookworm-slim AS runtime
+RUN useradd --system --create-home --shell /usr/sbin/nologin nexus
+COPY --from=rust-builder /src/target/release/nexus-exec /usr/local/bin/nexus-exec
+COPY --from=go-builder /out/nexusd /usr/local/bin/nexusd
+USER nexus
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/nexusd"]
