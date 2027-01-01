@@ -48,6 +48,20 @@ func TestBearerAuth(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid token, got %d", rec.Code)
 	}
+
+	// Empty configured token MUST fail closed (401) on protected routes,
+	// while keeping /v1/health and /v1/ready exempt.
+	emptyAuth := BearerAuth("", okHandler)
+	rec = httptest.NewRecorder()
+	emptyAuth.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/executions", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when token is empty (fail-closed), got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	emptyAuth.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /v1/health with empty token, got %d", rec.Code)
+	}
 }
 
 func TestRateLimiterMiddleware(t *testing.T) {

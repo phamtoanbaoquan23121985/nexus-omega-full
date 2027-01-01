@@ -34,8 +34,12 @@ func WriteError(w http.ResponseWriter, status int, code, msg, details string) {
 func BearerAuth(token string, next http.Handler) http.Handler {
 	expected := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(expected) == 0 || r.URL.Path == "/v1/health" || r.URL.Path == "/v1/ready" {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/ready" {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if len(expected) == 0 {
+			WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication not configured", "")
 			return
 		}
 		hdr := r.Header.Get("Authorization")
