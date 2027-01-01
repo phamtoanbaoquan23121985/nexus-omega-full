@@ -282,6 +282,11 @@ impl ComputeBackend for TernisComputeBackend {
                 false,
                 "GPU execution is unsupported and fails closed in TERNIS-24",
             ),
+            identity_restriction: CapabilityDescriptor::new(
+                ResourceEnforcement::Unsupported,
+                false,
+                "not applicable to compute substrate",
+            ),
         }
     }
 

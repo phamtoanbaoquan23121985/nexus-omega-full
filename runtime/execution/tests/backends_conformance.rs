@@ -1,6 +1,7 @@
 use execution::backends::macos::MacOSBackend;
 use execution::backends::oci::{generate_oci_config, OCIBackend};
 use execution::backends::wasm::WASMBackend;
+#[cfg(target_os = "windows")]
 use execution::backends::windows::WindowsBackend;
 use execution::core::backend::{PlatformBackend, SpawnRequest, WorkloadSpec};
 use execution::core::capability::{BackendCapabilities, ResourceEnforcement};
@@ -18,6 +19,8 @@ fn sample_native_request(id: &str) -> SpawnRequest {
             pid_namespace: true,
             net_namespace: true,
             no_new_privs: true,
+            cwd: None,
+            env: vec![],
         },
         budget: ResourceBudget {
             memory_max_bytes: Some(64 * 1024 * 1024),
@@ -167,6 +170,7 @@ fn wasm_backend_reports_unsupported_and_fails_closed() {
     ));
 }
 
+#[cfg(target_os = "windows")]
 #[test]
 fn windows_backend_reports_unsupported_and_fails_closed() {
     let backend = WindowsBackend::new();

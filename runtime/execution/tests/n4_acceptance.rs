@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N4 Remediation — 14 Independently Identifiable Acceptance Tests (`N4-AT01` .. `N4-AT14`).
 //! (`N4-AT15` is verified by the full N3 regression suite in `scripts/ci_gate.sh`.)
 
@@ -99,6 +100,8 @@ fn n4_at03_fail_closed_policy() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget {
             gpu_memory_bytes: Some(1024 * 1024),
@@ -124,6 +127,8 @@ fn n4_at04_real_process_spawn() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget::default(),
         policy: ExecutionPolicy::default(),
@@ -147,6 +152,8 @@ fn n4_at05_real_resource_enforcement() {
             pid_namespace: true,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget {
             memory_max_bytes: Some(16 * 1024 * 1024),
@@ -179,6 +186,8 @@ fn n4_at06_real_process_termination() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget::default(),
         policy: ExecutionPolicy::default(),
@@ -232,6 +241,8 @@ fn n4_at09_concurrent_lifecycle() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget::default(),
         policy: ExecutionPolicy::default(),
@@ -259,6 +270,8 @@ fn n4_at10_idempotent_destruction() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget::default(),
         policy: ExecutionPolicy::default(),
@@ -282,6 +295,8 @@ fn n4_at11_no_orphan_processes() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         budget: ResourceBudget::default(),
         policy: ExecutionPolicy::default(),

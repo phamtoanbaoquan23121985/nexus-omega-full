@@ -20,7 +20,8 @@ fn strict_unsupported_caps() -> BackendCapabilities {
         cpu_limit: unsupported.clone(),
         pid_limit: unsupported.clone(),
         resource_controller: unsupported.clone(),
-        gpu_limit: unsupported,
+        gpu_limit: unsupported.clone(),
+        identity_restriction: unsupported,
     }
 }
 
@@ -50,6 +51,8 @@ fn hg_at02_no_new_privs_enforced_in_child() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: vec![],
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget::default(),
@@ -81,6 +84,8 @@ fn hg_at04_delegated_budget_fail_closed_without_controller() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: vec![],
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget {

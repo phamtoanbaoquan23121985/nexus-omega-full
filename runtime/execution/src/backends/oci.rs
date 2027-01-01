@@ -163,6 +163,11 @@ impl PlatformBackend for OCIBackend {
                         false,
                         "GPU enforcement is not implemented in OCIBackend",
                     ),
+                    identity_restriction: CapabilityDescriptor::new(
+                        ResourceEnforcement::Unsupported,
+                        false,
+                        "identity restriction delegated to OCI runtime",
+                    ),
                 }
             }
             None => {
@@ -180,6 +185,7 @@ impl PlatformBackend for OCIBackend {
                     pid_limit: unsupported(),
                     resource_controller: unsupported(),
                     gpu_limit: unsupported(),
+                    identity_restriction: unsupported(),
                 }
             }
         }
@@ -218,6 +224,7 @@ pub fn generate_oci_config(req: &SpawnRequest, rootfs_path: &str) -> Result<Valu
             pid_namespace,
             net_namespace,
             no_new_privs,
+            ..
         } => (
             executable,
             args,

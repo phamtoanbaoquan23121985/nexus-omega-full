@@ -1,5 +1,7 @@
 //! Rootless-first Linux process isolation runner (`unshare`, `rlimit`, `no_new_privs`, `seccomp-BPF`).
 
+#![cfg(target_os = "linux")]
+
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::Command;

@@ -214,6 +214,7 @@ fn x1_at06_numerical_correctness_and_scale_semantics() {
 }
 
 /// X1-AT07: Process Isolation Boundary (resource-limited child execution & clean exit)
+#[cfg(target_os = "linux")]
 #[test]
 fn x1_at07_process_isolation_boundary() {
     // Verify a child process running under `ulimit -f 0` cannot create/write files on the host,

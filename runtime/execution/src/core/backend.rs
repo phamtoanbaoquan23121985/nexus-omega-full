@@ -12,6 +12,11 @@ pub enum WorkloadSpec {
         pid_namespace: bool,
         net_namespace: bool,
         no_new_privs: bool,
+        /// Host working directory for the child; `None` inherits backend default.
+        cwd: Option<std::path::PathBuf>,
+        /// Extra `KEY=VALUE` environment entries layered over the backend's
+        /// minimal environment (never replaces backend security defaults).
+        env: Vec<String>,
     },
     TernisScalar {
         ciu: Box<Ciu>,

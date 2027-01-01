@@ -92,6 +92,7 @@ impl PlatformBackend for WASMBackend {
             pid_limit: unsupported(),
             resource_controller: unsupported(),
             gpu_limit: unsupported(),
+            identity_restriction: unsupported(),
         }
     }
 

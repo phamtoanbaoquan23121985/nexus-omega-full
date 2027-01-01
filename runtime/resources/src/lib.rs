@@ -12,6 +12,8 @@
 //! - Uses `unlinkat(AT_REMOVEDIR)` with `EBUSY` retries and refuses to remove a unit
 //!   that still has live PIDs in `cgroup.procs` (never uses recursive deletion).
 
+#![cfg(target_os = "linux")]
+
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -453,14 +455,21 @@ impl CgroupV2Controller {
         )
     }
 
-    /// Trigger `cgroup.kill` when supported by the kernel to terminate all processes in `unit`.
+    /// Trigger `cgroup.kill` to terminate all processes in `unit`.
+    /// N4.5: missing `cgroup.kill` is an error, never a silent Ok — callers
+    /// must not believe containment escalation happened when it did not.
     pub fn kill_unit(&self, unit: &Path) -> Result<()> {
         self.ensure_owned_unit(unit)?;
         let kill_path = unit.join("cgroup.kill");
-        if kill_path.exists() {
-            write_file(&kill_path, "1")?;
+        if !kill_path.exists() {
+            return Err(ResourceError::CgroupUnavailable {
+                path: kill_path.display().to_string(),
+                reason:
+                    "cgroup.kill not present on this kernel; containment escalation unavailable"
+                        .into(),
+            });
         }
-        Ok(())
+        write_file(&kill_path, "1")
     }
 
     /// Pre-open `unit/cgroup.procs` before `fork()` and spawn `cmd` using an
@@ -583,12 +592,15 @@ impl CgroupV2Controller {
         verify_ownership(unit_fd.as_raw_fd(), unit)?;
 
         let procs_path = unit.join("cgroup.procs");
-        if let Ok(procs_fd) = openat_file_nofollow(
+        // N4.5: failing to read cgroup.procs must abort cleanup, never skip
+        // the live-PID check and proceed to remove the unit.
+        let procs_fd = openat_file_nofollow(
             unit_fd.as_raw_fd(),
             "cgroup.procs",
             libc::O_RDONLY,
             &procs_path,
-        ) {
+        )?;
+        {
             let mut file = File::from(procs_fd);
             let mut contents = String::new();
             file.read_to_string(&mut contents)

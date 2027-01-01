@@ -68,6 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "capability-fabric"
+version = "0.1.0"
+dependencies = [
+ "execution",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -175,11 +187,13 @@ name = "execution"
 version = "0.1.0"
 dependencies = [
  "ciu-spec",
+ "hex",
  "kernel",
  "libc",
  "resources",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "ternis-adapter",
  "ternis-codec",
@@ -293,6 +307,8 @@ version = "0.1.0"
 dependencies = [
  "ciu-spec",
  "clap",
+ "execution",
+ "oci",
  "serde_json",
  "tracing-subscriber",
 ]
@@ -304,6 +320,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oci"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -325,6 +351,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "qapi"
+version = "0.1.0"
+dependencies = [
+ "capability-fabric",
+ "execution",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

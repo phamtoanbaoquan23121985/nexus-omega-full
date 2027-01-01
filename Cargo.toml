@@ -9,6 +9,7 @@ members = [
     "runtime/ternis-adapter",
     "runtime/capability-fabric",
     "runtime/qapi",
+    "runtime/oci",
     "runtime-bins/nexus-exec",
 ]
 exclude = [

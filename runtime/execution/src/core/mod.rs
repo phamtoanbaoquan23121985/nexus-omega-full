@@ -4,6 +4,7 @@ pub mod backend;
 pub mod capability;
 pub mod error;
 pub mod event;
+pub mod hellgate;
 pub mod identity;
 pub mod instance;
 pub mod lifecycle;
@@ -19,6 +20,7 @@ pub use capability::{
 };
 pub use error::{ExecutionError, Result};
 pub use event::{EventKind, EventLog, ExecutionEvent};
+pub use hellgate::{evaluate as hellgate_evaluate, HellgateAssessment, HellgateProfile};
 pub use identity::{
     ExecutionIdentity, ExecutionIdentityInput, ExecutionMetadata, IDENTITY_SCHEMA_VERSION,
 };

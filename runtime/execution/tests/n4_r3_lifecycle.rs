@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N4-R3 Lifecycle Integrity, Capability Isolation & Contract Consistency Tests.
 //!
 //! Tests requiring a writable delegated cgroups v2 subtree are marked `#[ignore]`
@@ -29,6 +30,11 @@ fn base_caps(
         pid_limit: CapabilityDescriptor::new(pid_limit, false, "test"),
         resource_controller: CapabilityDescriptor::new(resource_controller, false, "test"),
         gpu_limit: CapabilityDescriptor::new(gpu_limit, true, "test"),
+        identity_restriction: CapabilityDescriptor::new(
+            ResourceEnforcement::BestEffort,
+            false,
+            "test",
+        ),
     }
 }
 
@@ -42,6 +48,8 @@ fn spawn_shell(script: &str, pid_namespace: bool) -> Box<dyn execution::core::Ex
             pid_namespace,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget::default(),
@@ -58,12 +66,12 @@ fn n4_r3_at01_leader_exits_while_descendant_alive() {
     std::thread::sleep(Duration::from_millis(120));
     inst.terminate().expect("terminate should succeed");
     assert_eq!(inst.state(), LifecycleState::Stopped);
-    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
-        if let Ok(pid) = pid_str.trim().parse::<i32>() {
-            let alive = unsafe { libc::kill(pid, 0) } == 0;
-            assert!(!alive, "descendant pid {pid} survived terminate()");
-        }
-    }
+    // N4.5: pid-file evidence is mandatory — missing evidence must FAIL, never pass silently.
+    let pid_str = std::fs::read_to_string(&pid_file)
+        .expect("pid file must exist (descendant never wrote it)");
+    let pid: i32 = pid_str.trim().parse().expect("pid file must contain a pid");
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    assert!(!alive, "descendant pid {pid} survived terminate()");
     let _ = std::fs::remove_file(&pid_file);
 }
 
@@ -77,15 +85,15 @@ fn n4_r3_at02_descendant_ignores_sigterm() {
     inst.terminate()
         .expect("terminate should escalate and succeed");
     assert_eq!(inst.state(), LifecycleState::Stopped);
-    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
-        if let Ok(pid) = pid_str.trim().parse::<i32>() {
-            let alive = unsafe { libc::kill(pid, 0) } == 0;
-            assert!(
-                !alive,
-                "SIGTERM-ignoring descendant {pid} survived escalation"
-            );
-        }
-    }
+    // N4.5: pid-file evidence is mandatory — missing evidence must FAIL.
+    let pid_str = std::fs::read_to_string(&pid_file)
+        .expect("pid file must exist (descendant never wrote it)");
+    let pid: i32 = pid_str.trim().parse().expect("pid file must contain a pid");
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    assert!(
+        !alive,
+        "SIGTERM-ignoring descendant {pid} survived escalation"
+    );
     let _ = std::fs::remove_file(&pid_file);
 }
 
@@ -120,6 +128,8 @@ fn n4_r3_at05_cgroup_kill_escalation() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy::default(),
         budget: ResourceBudget {
@@ -268,6 +278,8 @@ fn n4_r3_at17_gpu_budget_fail_closed() {
             pid_namespace: false,
             net_namespace: false,
             no_new_privs: true,
+            cwd: None,
+            env: Vec::new(),
         },
         policy: ExecutionPolicy {
             tier: SecurityTier::Standard,

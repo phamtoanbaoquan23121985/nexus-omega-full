@@ -60,10 +60,13 @@ impl PlatformBackend for LinuxBackend {
         };
 
         let seccomp_desc = if probed.seccomp_supported {
+            // Honest report (N4.5 L6): allowlist profile is installed in spawn
+            // pre-exec when policy requires it; profile completeness for
+            // arbitrary workloads is not yet verified, hence BestEffort.
             CapabilityDescriptor::new(
-                ResourceEnforcement::Enforced,
+                ResourceEnforcement::BestEffort,
                 false,
-                "seccomp-BPF available on host kernel",
+                "seccomp allowlist installed in pre-exec when require_syscall_filter; profile coverage BLOCKED (no Linux run yet)",
             )
         } else {
             CapabilityDescriptor::new(
@@ -88,7 +91,7 @@ impl PlatformBackend for LinuxBackend {
             fs_isolation: CapabilityDescriptor::new(
                 ResourceEnforcement::Unsupported,
                 false,
-                "mount/Landlock filesystem isolation not yet enforced in spawn path",
+                "no mount/UTS/IPC namespace or Landlock enforcement in spawn path yet (N4.5 L2)",
             ),
             syscall_filter: seccomp_desc,
             memory_limit: CapabilityDescriptor::new(
@@ -108,6 +111,11 @@ impl PlatformBackend for LinuxBackend {
                 true,
                 "GPU execution locked until Phase N4+ hardware validation",
             ),
+            identity_restriction: CapabilityDescriptor::new(
+                ResourceEnforcement::BestEffort,
+                false,
+                "rootless user namespace when requested; no Windows-style restricted token",
+            ),
         }
     }
 
@@ -126,6 +134,8 @@ impl PlatformBackend for LinuxBackend {
                 pid_namespace,
                 net_namespace,
                 no_new_privs,
+                cwd,
+                env,
             } => {
                 let mut cmd = if pid_namespace || net_namespace {
                     let mut c = Command::new("unshare");
@@ -150,9 +160,30 @@ impl PlatformBackend for LinuxBackend {
                     )
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
+                if let Some(dir) = &cwd {
+                    cmd.current_dir(dir);
+                }
+                for entry in &env {
+                    if let Some((k, v)) = entry.split_once('=') {
+                        if !k.is_empty() {
+                            cmd.env(k, v);
+                        }
+                    }
+                }
 
                 let mem_max = req.budget.memory_max_bytes;
                 let cpu_secs = req.budget.cpu_time_seconds;
+                let require_seccomp = req.policy.require_syscall_filter;
+                // N4.5 L6: minimal allowlist profile for shell-like workloads.
+                // Everything absent (incl. mkdir) gets EPERM. Other arches
+                // receive an empty list -> UnsupportedArch -> fail-closed.
+                #[cfg(target_arch = "x86_64")]
+                const SECCOMP_ALLOWED: &[u32] = &[
+                    0, 1, 2, 3, 5, 8, 9, 11, 12, 16, 17, 19, 20, 22, 24, 33, 39, 56, 57, 59, 60,
+                    61, 72, 79, 158, 202, 218, 228, 231, 273, 302, 318, 334,
+                ];
+                #[cfg(not(target_arch = "x86_64"))]
+                const SECCOMP_ALLOWED: &[u32] = &[];
 
                 // Create a delegated cgroup unit whenever ANY cgroup-backed budget is requested.
                 let needs_cgroup = req.budget.hard_memory_max_bytes.is_some()
@@ -219,6 +250,12 @@ impl PlatformBackend for LinuxBackend {
                         }
                         if no_new_privs {
                             kernel::set_no_new_privileges()
+                                .map_err(|e| io::Error::other(e.to_string()))?;
+                        }
+                        if require_seccomp {
+                            // L6 fixed: install allowlist profile (also sets
+                            // no_new_privs). Failure aborts spawn — fail-closed.
+                            kernel::install_seccomp_allowlist(SECCOMP_ALLOWED)
                                 .map_err(|e| io::Error::other(e.to_string()))?;
                         }
                         Ok(())

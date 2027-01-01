@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N3.1 — Delegated cgroups v2 Enforcement Tests (N3.1-AT01 .. N3.1-AT10)
 //!
 //! Environment A (current non-delegated host):

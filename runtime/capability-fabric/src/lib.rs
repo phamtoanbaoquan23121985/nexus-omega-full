@@ -212,6 +212,8 @@ impl<B: PlatformBackend> CapabilityAdapter for ProcessCapabilityAdapter<B> {
                 pid_namespace: req.policy.require_pid_isolation,
                 net_namespace: req.policy.require_net_isolation,
                 no_new_privs: true,
+                cwd: None,
+                env: vec![],
             },
             policy: req.policy.clone(),
             budget: req.budget.clone(),
@@ -278,7 +280,8 @@ impl CapabilityAdapter for Ternis24CapabilityAdapter {
             cpu_limit: enforced,
             pid_limit: unsupported.clone(),
             resource_controller: unsupported.clone(),
-            gpu_limit: unsupported,
+            gpu_limit: unsupported.clone(),
+            identity_restriction: unsupported,
         }
     }
 
@@ -349,7 +352,8 @@ impl CapabilityAdapter for RemoteCapabilityAdapter {
             cpu_limit: unsupported.clone(),
             pid_limit: unsupported.clone(),
             resource_controller: unsupported.clone(),
-            gpu_limit: unsupported,
+            gpu_limit: unsupported.clone(),
+            identity_restriction: unsupported,
         }
     }
 

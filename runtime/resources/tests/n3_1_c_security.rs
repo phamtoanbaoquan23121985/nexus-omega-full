@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Phase N3.1-C — Lifecycle & Security Verification Tests (N3.1-C-AT01 .. N3.1-C-AT12)
 //!
 //! All tests run live against real OS file descriptors, symlinks, ownership metadata,
