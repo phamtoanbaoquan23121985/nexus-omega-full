@@ -327,13 +327,18 @@ func (s *Server) handleRecordUsage(w http.ResponseWriter, r *http.Request) {
 		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
 		return
 	}
-	if err := s.ledger.Record(tenant, req.Executions, req.CPUMicros, req.MemoryByteSeconds); err != nil {
+	idemKey := r.Header.Get("Idempotency-Key")
+	duplicate, err := s.ledger.RecordIdempotent(tenant, idemKey, req.Executions, req.CPUMicros, req.MemoryByteSeconds)
+	if err != nil {
 		if errors.Is(err, billing.ErrQuotaExceeded) {
 			auth.WriteError(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(), "")
 			return
 		}
 		auth.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error(), "")
 		return
+	}
+	if duplicate {
+		w.Header().Set("X-Idempotent-Replay", "true")
 	}
 	writeJSON(w, http.StatusOK, s.ledger.Snapshot(tenant))
 }

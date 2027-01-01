@@ -77,3 +77,25 @@ func TestConcurrentMeteringRaceSafe(t *testing.T) {
 		t.Fatalf("unexpected concurrent snapshot: %+v", snap)
 	}
 }
+
+func TestConcurrentIdempotentRecord(t *testing.T) {
+	l := NewLedger()
+	if _, _, err := l.IssueKey("t-idem", Quota{MaxExecutions: 1, MaxCPUMicros: 100}); err != nil {
+		t.Fatalf("IssueKey failed: %v", err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := l.RecordIdempotent("t-idem", "evt-001", 1, 100, 1024); err != nil {
+				t.Errorf("RecordIdempotent unexpected error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	snap := l.Snapshot("t-idem")
+	if snap.Executions != 1 || snap.CPUMicros != 100 || snap.MemoryByteSeconds != 1024 {
+		t.Fatalf("expected exactly one charge for duplicate idempotency key, got %+v", snap)
+	}
+}

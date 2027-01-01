@@ -46,19 +46,22 @@ type KeyRecord struct {
 }
 
 // Ledger manages API keys, quotas, and per-tenant usage metering.
+// Note: state and idempotency keys are currently in-memory and reset on restart.
 type Ledger struct {
-	mu     sync.Mutex
-	keys   map[string]*KeyRecord // keyed by key ID
-	usage  map[string]*Usage     // keyed by tenant ID
-	quotas map[string]Quota      // keyed by tenant ID
+	mu       sync.Mutex
+	keys     map[string]*KeyRecord // keyed by key ID
+	usage    map[string]*Usage     // keyed by tenant ID
+	quotas   map[string]Quota      // keyed by tenant ID
+	seenKeys map[string]struct{}   // keyed by "tenantID\0idempotencyKey"
 }
 
 // NewLedger creates an empty in-memory billing ledger.
 func NewLedger() *Ledger {
 	return &Ledger{
-		keys:   make(map[string]*KeyRecord),
-		usage:  make(map[string]*Usage),
-		quotas: make(map[string]Quota),
+		keys:     make(map[string]*KeyRecord),
+		usage:    make(map[string]*Usage),
+		quotas:   make(map[string]Quota),
+		seenKeys: make(map[string]struct{}),
 	}
 }
 
@@ -159,6 +162,57 @@ func (l *Ledger) Record(tenantID string, executions, cpuMicros, memByteSeconds i
 	u.CPUMicros += cpuMicros
 	u.MemoryByteSeconds += memByteSeconds
 	return nil
+}
+
+// RecordIdempotent atomically checks idempotencyKey, checks tenant quota, and
+// records usage under a single mutex. If idempotencyKey was already applied for
+// tenantID, it returns (duplicate=true, err=nil) without double-charging.
+func (l *Ledger) RecordIdempotent(tenantID, idempotencyKey string, executions, cpuMicros, memByteSeconds int64) (bool, error) {
+	if executions < 0 || cpuMicros < 0 || memByteSeconds < 0 {
+		return false, errors.New("usage deltas must be non-negative")
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if idempotencyKey != "" {
+		ck := tenantID + "\x00" + idempotencyKey
+		if _, exists := l.seenKeys[ck]; exists {
+			return true, nil
+		}
+		u, ok := l.usage[tenantID]
+		if !ok {
+			u = &Usage{TenantID: tenantID}
+			l.usage[tenantID] = u
+		}
+		q := l.quotas[tenantID]
+		if q.MaxExecutions > 0 && u.Executions+executions > q.MaxExecutions {
+			return false, ErrQuotaExceeded
+		}
+		if q.MaxCPUMicros > 0 && u.CPUMicros+cpuMicros > q.MaxCPUMicros {
+			return false, ErrQuotaExceeded
+		}
+		u.Executions += executions
+		u.CPUMicros += cpuMicros
+		u.MemoryByteSeconds += memByteSeconds
+		l.seenKeys[ck] = struct{}{}
+		return false, nil
+	}
+	u, ok := l.usage[tenantID]
+	if !ok {
+		u = &Usage{TenantID: tenantID}
+		l.usage[tenantID] = u
+	}
+	q := l.quotas[tenantID]
+	if q.MaxExecutions > 0 && u.Executions+executions > q.MaxExecutions {
+		return false, ErrQuotaExceeded
+	}
+	if q.MaxCPUMicros > 0 && u.CPUMicros+cpuMicros > q.MaxCPUMicros {
+		return false, ErrQuotaExceeded
+	}
+	u.Executions += executions
+	u.CPUMicros += cpuMicros
+	u.MemoryByteSeconds += memByteSeconds
+	return false, nil
 }
 
 // Snapshot returns a copy of the tenant's current metered usage.
