@@ -86,9 +86,9 @@ impl PlatformBackend for LinuxBackend {
                 "rootless network namespace via unshare -Urn",
             ),
             fs_isolation: CapabilityDescriptor::new(
-                ResourceEnforcement::BestEffort,
+                ResourceEnforcement::Unsupported,
                 false,
-                "mount namespace available; Landlock not yet enforced",
+                "mount/Landlock filesystem isolation not yet enforced in spawn path",
             ),
             syscall_filter: seccomp_desc,
             memory_limit: CapabilityDescriptor::new(
@@ -143,7 +143,13 @@ impl PlatformBackend for LinuxBackend {
                     c.args(&args);
                     c
                 };
-                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                cmd.env_clear()
+                    .env(
+                        "PATH",
+                        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                    )
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
 
                 let mem_max = req.budget.memory_max_bytes;
                 let cpu_secs = req.budget.cpu_time_seconds;
@@ -160,24 +166,34 @@ impl PlatformBackend for LinuxBackend {
                     let unit = cg
                         .create_unique_unit("nexus_n4")
                         .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    if let Some(m) = req.budget.hard_memory_max_bytes {
-                        cg.set_memory_max(&unit, m)
-                            .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                    let setup_res = (|| -> Result<_> {
+                        if let Some(m) = req.budget.hard_memory_max_bytes {
+                            cg.set_memory_max(&unit, m)
+                                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                        }
+                        if let (Some(q), Some(p)) =
+                            (req.budget.cpu_quota_us, req.budget.cpu_period_us)
+                        {
+                            cg.set_cpu_max(&unit, q, p)
+                                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                        }
+                        if let Some(pm) = req.budget.pids_max {
+                            cg.set_pids_max(&unit, pm)
+                                .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                        }
+                        cg.open_procs_fd(&unit)
+                            .map_err(|e| ExecutionError::BackendError(e.to_string()))
+                    })();
+                    match setup_res {
+                        Ok(procs_fd) => {
+                            preopened_procs = Some(procs_fd);
+                            cgroup_unit = Some(unit);
+                        }
+                        Err(e) => {
+                            let _ = cg.cleanup_unit(&unit);
+                            return Err(e);
+                        }
                     }
-                    if let (Some(q), Some(p)) = (req.budget.cpu_quota_us, req.budget.cpu_period_us)
-                    {
-                        cg.set_cpu_max(&unit, q, p)
-                            .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    }
-                    if let Some(pm) = req.budget.pids_max {
-                        cg.set_pids_max(&unit, pm)
-                            .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    }
-                    let procs_fd = cg
-                        .open_procs_fd(&unit)
-                        .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
-                    preopened_procs = Some(procs_fd);
-                    cgroup_unit = Some(unit);
                 }
 
                 let procs_raw_fd = preopened_procs.as_ref().map(|fd| fd.as_raw_fd());
@@ -210,9 +226,17 @@ impl PlatformBackend for LinuxBackend {
                 }
 
                 let started_at = Instant::now();
-                let child = cmd
-                    .spawn()
-                    .map_err(|e| ExecutionError::BackendError(e.to_string()))?;
+                let child = match cmd.spawn() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        drop(preopened_procs);
+                        if let Some(ref unit) = cgroup_unit {
+                            let cg = CgroupV2Controller::new("/sys/fs/cgroup");
+                            let _ = cg.cleanup_unit(unit);
+                        }
+                        return Err(ExecutionError::BackendError(e.to_string()));
+                    }
+                };
                 let os_pid = child.id();
                 drop(preopened_procs);
 
