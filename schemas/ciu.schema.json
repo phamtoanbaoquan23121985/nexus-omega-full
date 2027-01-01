@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus-omega.local/schemas/ciu.schema.json",
+  "title": "NEXUS Omega CIU Execution Request",
+  "type": "object",
+  "required": ["id", "workload", "policy", "budget"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "workload": {
+      "type": "object",
+      "description": "Typed workload specification (Native process or Compute workload)."
+    },
+    "policy": {
+      "type": "object",
+      "required": ["tier", "require_pid_isolation", "require_net_isolation", "require_syscall_filter", "allow_privileged"],
+      "properties": {
+        "tier": { "type": "string", "enum": ["Strict", "Standard", "ComputeSubstrate"] },
+        "require_pid_isolation": { "type": "boolean" },
+        "require_net_isolation": { "type": "boolean" },
+        "require_syscall_filter": { "type": "boolean" },
+        "allow_privileged": { "type": "boolean" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "memory_max_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "hard_memory_max_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_time_seconds": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_quota_us": { "type": ["integer", "null"], "minimum": 1 },
+        "cpu_period_us": { "type": ["integer", "null"], "minimum": 1 },
+        "pids_max": { "type": ["integer", "null"], "minimum": 1 },
+        "gpu_memory_bytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    }
+  }
+}

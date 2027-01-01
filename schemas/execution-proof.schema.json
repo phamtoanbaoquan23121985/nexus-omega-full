@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus-omega.local/schemas/execution-proof.schema.json",
+  "title": "NEXUS Omega ExecutionProof",
+  "type": "object",
+  "required": ["instance_id", "backend_name", "exit_code", "accounting"],
+  "properties": {
+    "instance_id": { "type": "string", "minLength": 1 },
+    "backend_name": { "type": "string", "minLength": 1 },
+    "exit_code": { "type": ["integer", "null"] },
+    "signal": { "type": ["integer", "null"] },
+    "accounting": {
+      "type": "object",
+      "required": ["peak_memory_bytes", "cpu_time_us", "elapsed_us"],
+      "properties": {
+        "peak_memory_bytes": { "type": "integer", "minimum": 0 },
+        "cpu_time_us": { "type": "integer", "minimum": 0 },
+        "elapsed_us": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
