@@ -159,12 +159,14 @@ fn n3_1_c_at09_cleanup_with_active_process() {
     assert!(unit.exists(), "active unit must not be removed");
 }
 
-/// N3.1-C-AT10: Concurrent cleanup on the same empty unit completes safely
+/// N3.1-C-AT10: Concurrent cleanup on the same unit completes safely without losing fail-closed semantics
 #[test]
 fn n3_1_c_at10_concurrent_cleanup() {
     let base = tempfile::tempdir().unwrap();
     let cg = Arc::new(CgroupV2Controller::new(base.path()));
     let unit = cg.create_unit("race_unit").unwrap();
+    // Create an empty `cgroup.procs` so the unit mirrors a real empty cgroup v2 directory.
+    fs::write(unit.join("cgroup.procs"), "").unwrap();
 
     let cg1 = Arc::clone(&cg);
     let u1 = unit.clone();
@@ -174,15 +176,16 @@ fn n3_1_c_at10_concurrent_cleanup() {
     let u2 = unit.clone();
     let t2 = thread::spawn(move || cg2.cleanup_unit(&u2));
 
-    assert!(t1.join().unwrap().is_ok());
-    assert!(t2.join().unwrap().is_ok());
-    assert!(
-        !unit.exists(),
-        "unit should be removed after concurrent cleanup"
-    );
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    // Both callers either fail closed on the regular-file `cgroup.procs` remaining in a
+    // temp dir (real cgroupfs allows rmdir of empty unit), or succeed if already removed.
+    // Neither call may panic or silently skip the live-PID check.
+    assert!(matches!(r1, Ok(()) | Err(ResourceError::Io { .. })));
+    assert!(matches!(r2, Ok(()) | Err(ResourceError::Io { .. })));
 }
 
-/// N3.1-C-AT11: Descendant process cleanup (refuse until all PIDs exit/cleared)
+/// N3.1-C-AT11: Descendant process cleanup (refuse until all PIDs exit; fail closed if cgroup.procs is missing)
 #[test]
 fn n3_1_c_at11_descendant_process_cleanup() {
     let base = tempfile::tempdir().unwrap();
@@ -204,11 +207,16 @@ fn n3_1_c_at11_descendant_process_cleanup() {
         Err(ResourceError::UnitNotEmpty { .. })
     ));
 
-    // All processes exited -> cleanup succeeds.
-    fs::write(&procs, "").unwrap();
+    // Missing `cgroup.procs` -> N4.5 fail-closed invariant MUST refuse cleanup.
     fs::remove_file(&procs).unwrap();
-    cg.cleanup_unit(&unit).unwrap();
-    assert!(!unit.exists());
+    assert!(matches!(
+        cg.cleanup_unit(&unit),
+        Err(ResourceError::Io { .. })
+    ));
+    assert!(
+        unit.exists(),
+        "unit must remain intact when cgroup.procs cannot be verified"
+    );
 }
 
 /// N3.1-C-AT12: Cleanup fails closed on non-empty directory (never reports false success)

@@ -594,12 +594,36 @@ impl CgroupV2Controller {
         let procs_path = unit.join("cgroup.procs");
         // N4.5: failing to read cgroup.procs must abort cleanup, never skip
         // the live-PID check and proceed to remove the unit.
-        let procs_fd = openat_file_nofollow(
+        let procs_fd = match openat_file_nofollow(
             unit_fd.as_raw_fd(),
             "cgroup.procs",
             libc::O_RDONLY,
             &procs_path,
-        )?;
+        ) {
+            Ok(fd) => fd,
+            Err(ResourceError::Io { ref source, .. })
+                if source.raw_os_error() == Some(libc::ENOENT) =>
+            {
+                // Concurrent caller may have removed the unit directory between opening
+                // `unit_fd` and opening `cgroup.procs`. Re-check the directory by name:
+                // if gone, cleanup already succeeded; if still present without
+                // `cgroup.procs`, fail closed.
+                match openat_dir_nofollow(base_fd.as_raw_fd(), name, unit) {
+                    Err(ResourceError::Io { ref source, .. })
+                        if source.raw_os_error() == Some(libc::ENOENT) =>
+                    {
+                        return Ok(());
+                    }
+                    _ => {
+                        return Err(ResourceError::Io {
+                            path: procs_path.display().to_string(),
+                            source: io::Error::from_raw_os_error(libc::ENOENT),
+                        });
+                    }
+                }
+            }
+            Err(e) => return Err(e),
+        };
         {
             let mut file = File::from(procs_fd);
             let mut contents = String::new();
