@@ -7,7 +7,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -19,7 +23,11 @@ var (
 	ErrKeyRevoked = errors.New("api key revoked")
 	// ErrQuotaExceeded is returned when a tenant exceeds its configured quota.
 	ErrQuotaExceeded = errors.New("tenant quota exceeded")
+	// ErrIdempotencyConflict is returned when an Idempotency-Key is reused with a different payload.
+	ErrIdempotencyConflict = errors.New("idempotency key reused with different payload")
 )
+
+const defaultUsageOperation = "usage.record"
 
 // Quota defines hard per-tenant limits enforced before/during execution.
 type Quota struct {
@@ -39,20 +47,28 @@ type Usage struct {
 type KeyRecord struct {
 	ID        string    `json:"id"`
 	TenantID  string    `json:"tenant_id"`
-	KeyHash   [32]byte  `json:"-"`
+	KeyHash   [32]byte  `json:"key_hash"`
 	Quota     Quota     `json:"quota"`
 	Revoked   bool      `json:"revoked"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type persistedState struct {
+	Keys     map[string]*KeyRecord `json:"keys"`
+	Usage    map[string]*Usage     `json:"usage"`
+	Quotas   map[string]Quota      `json:"quotas"`
+	SeenKeys map[string]string     `json:"seen_keys"` // "tenantID\0op\0key" -> hex sha256 of payload
+}
+
 // Ledger manages API keys, quotas, and per-tenant usage metering.
-// Note: state and idempotency keys are currently in-memory and reset on restart.
+// When created via OpenLedger, state and idempotency keys are persisted atomically to disk.
 type Ledger struct {
 	mu       sync.Mutex
-	keys     map[string]*KeyRecord // keyed by key ID
-	usage    map[string]*Usage     // keyed by tenant ID
-	quotas   map[string]Quota      // keyed by tenant ID
-	seenKeys map[string]struct{}   // keyed by "tenantID\0idempotencyKey"
+	path     string // empty for in-memory-only NewLedger()
+	keys     map[string]*KeyRecord
+	usage    map[string]*Usage
+	quotas   map[string]Quota
+	seenKeys map[string]string // keyed by "tenantID\0operation\0idempotencyKey" -> payload sha256 hex
 }
 
 // NewLedger creates an empty in-memory billing ledger.
@@ -61,8 +77,70 @@ func NewLedger() *Ledger {
 		keys:     make(map[string]*KeyRecord),
 		usage:    make(map[string]*Usage),
 		quotas:   make(map[string]Quota),
-		seenKeys: make(map[string]struct{}),
+		seenKeys: make(map[string]string),
 	}
+}
+
+// OpenLedger opens (or creates) a durable billing ledger backed by a JSON file in dir.
+// All mutations are persisted atomically via temp file + rename.
+func OpenLedger(dir string) (*Ledger, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	p := filepath.Join(dir, "billing_ledger.json")
+	l := NewLedger()
+	l.path = p
+	data, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var st persistedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, err
+	}
+	if st.Keys != nil {
+		l.keys = st.Keys
+	}
+	if st.Usage != nil {
+		l.usage = st.Usage
+	}
+	if st.Quotas != nil {
+		l.quotas = st.Quotas
+	}
+	if st.SeenKeys != nil {
+		l.seenKeys = st.SeenKeys
+	}
+	return l, nil
+}
+
+// persistLocked writes the current ledger state atomically. Caller must hold l.mu.
+func (l *Ledger) persistLocked() error {
+	if l.path == "" {
+		return nil
+	}
+	st := persistedState{
+		Keys:     l.keys,
+		Usage:    l.usage,
+		Quotas:   l.quotas,
+		SeenKeys: l.seenKeys,
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tmp := l.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, l.path)
+}
+
+func usagePayloadHash(executions, cpuMicros, memByteSeconds int64) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%d", executions, cpuMicros, memByteSeconds)))
+	return hex.EncodeToString(h[:])
 }
 
 // IssueKey generates a random API key, stores only its SHA-256 hash,
@@ -100,6 +178,9 @@ func (l *Ledger) IssueKey(tenantID string, quota Quota) (*KeyRecord, string, err
 	if _, ok := l.usage[tenantID]; !ok {
 		l.usage[tenantID] = &Usage{TenantID: tenantID}
 	}
+	if err := l.persistLocked(); err != nil {
+		return nil, "", err
+	}
 	cp := *rec
 	return &cp, plaintext, nil
 }
@@ -134,7 +215,7 @@ func (l *Ledger) RevokeKey(keyID string) error {
 		return ErrInvalidKey
 	}
 	rec.Revoked = true
-	return nil
+	return l.persistLocked()
 }
 
 // KeyOwner returns the tenantID that owns keyID, or false if the key does not exist.
@@ -172,13 +253,18 @@ func (l *Ledger) Record(tenantID string, executions, cpuMicros, memByteSeconds i
 	u.Executions += executions
 	u.CPUMicros += cpuMicros
 	u.MemoryByteSeconds += memByteSeconds
-	return nil
+	return l.persistLocked()
 }
 
-// RecordIdempotent atomically checks idempotencyKey, checks tenant quota, and
-// records usage under a single mutex. If idempotencyKey was already applied for
-// tenantID, it returns (duplicate=true, err=nil) without double-charging.
+// RecordIdempotent atomically checks idempotencyKey (namespaced by tenantID and operation),
+// verifies the payload hash on replay (returning ErrIdempotencyConflict on mismatch),
+// checks tenant quota, records usage, and persists durably when backed by OpenLedger.
 func (l *Ledger) RecordIdempotent(tenantID, idempotencyKey string, executions, cpuMicros, memByteSeconds int64) (bool, error) {
+	return l.RecordIdempotentForOp(tenantID, defaultUsageOperation, idempotencyKey, executions, cpuMicros, memByteSeconds)
+}
+
+// RecordIdempotentForOp is like RecordIdempotent with an explicit operation namespace.
+func (l *Ledger) RecordIdempotentForOp(tenantID, operation, idempotencyKey string, executions, cpuMicros, memByteSeconds int64) (bool, error) {
 	if executions < 0 || cpuMicros < 0 || memByteSeconds < 0 {
 		return false, errors.New("usage deltas must be non-negative")
 	}
@@ -186,8 +272,15 @@ func (l *Ledger) RecordIdempotent(tenantID, idempotencyKey string, executions, c
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if idempotencyKey != "" {
-		ck := tenantID + "\x00" + idempotencyKey
-		if _, exists := l.seenKeys[ck]; exists {
+		if operation == "" {
+			operation = defaultUsageOperation
+		}
+		ck := tenantID + "\x00" + operation + "\x00" + idempotencyKey
+		payloadHash := usagePayloadHash(executions, cpuMicros, memByteSeconds)
+		if prevHash, exists := l.seenKeys[ck]; exists {
+			if prevHash != payloadHash {
+				return false, ErrIdempotencyConflict
+			}
 			return true, nil
 		}
 		u, ok := l.usage[tenantID]
@@ -205,7 +298,15 @@ func (l *Ledger) RecordIdempotent(tenantID, idempotencyKey string, executions, c
 		u.Executions += executions
 		u.CPUMicros += cpuMicros
 		u.MemoryByteSeconds += memByteSeconds
-		l.seenKeys[ck] = struct{}{}
+		l.seenKeys[ck] = payloadHash
+		if err := l.persistLocked(); err != nil {
+			// Roll back in-memory mutation if durable write fails.
+			u.Executions -= executions
+			u.CPUMicros -= cpuMicros
+			u.MemoryByteSeconds -= memByteSeconds
+			delete(l.seenKeys, ck)
+			return false, err
+		}
 		return false, nil
 	}
 	u, ok := l.usage[tenantID]
@@ -223,6 +324,12 @@ func (l *Ledger) RecordIdempotent(tenantID, idempotencyKey string, executions, c
 	u.Executions += executions
 	u.CPUMicros += cpuMicros
 	u.MemoryByteSeconds += memByteSeconds
+	if err := l.persistLocked(); err != nil {
+		u.Executions -= executions
+		u.CPUMicros -= cpuMicros
+		u.MemoryByteSeconds -= memByteSeconds
+		return false, err
+	}
 	return false, nil
 }
 

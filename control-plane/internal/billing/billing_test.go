@@ -99,3 +99,68 @@ func TestConcurrentIdempotentRecord(t *testing.T) {
 		t.Fatalf("expected exactly one charge for duplicate idempotency key, got %+v", snap)
 	}
 }
+
+func TestIdempotencyConflictAndNamespace(t *testing.T) {
+	l := NewLedger()
+	if _, _, err := l.IssueKey("t-ns", Quota{MaxExecutions: 10, MaxCPUMicros: 1000}); err != nil {
+		t.Fatalf("IssueKey failed: %v", err)
+	}
+
+	dup, err := l.RecordIdempotentForOp("t-ns", "usage.record", "k-1", 1, 100, 64)
+	if err != nil || dup {
+		t.Fatalf("first record expected (false, nil), got (%v, %v)", dup, err)
+	}
+	// Exact replay succeeds without double-charging.
+	dup, err = l.RecordIdempotentForOp("t-ns", "usage.record", "k-1", 1, 100, 64)
+	if err != nil || !dup {
+		t.Fatalf("replay expected (true, nil), got (%v, %v)", dup, err)
+	}
+	// Same key + same tenant + same op + different payload => ErrIdempotencyConflict.
+	if _, err := l.RecordIdempotentForOp("t-ns", "usage.record", "k-1", 2, 100, 64); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("expected ErrIdempotencyConflict on payload mismatch, got %v", err)
+	}
+	// Same key + different operation namespace is independent.
+	dup, err = l.RecordIdempotentForOp("t-ns", "usage.adjust", "k-1", 1, 50, 32)
+	if err != nil || dup {
+		t.Fatalf("different op namespace expected (false, nil), got (%v, %v)", dup, err)
+	}
+	snap := l.Snapshot("t-ns")
+	if snap.Executions != 2 || snap.CPUMicros != 150 || snap.MemoryByteSeconds != 96 {
+		t.Fatalf("unexpected snapshot: %+v", snap)
+	}
+}
+
+func TestDurableLedgerSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	l1, err := OpenLedger(dir)
+	if err != nil {
+		t.Fatalf("OpenLedger failed: %v", err)
+	}
+	_, secret, err := l1.IssueKey("t-persist", Quota{MaxExecutions: 5, MaxCPUMicros: 500})
+	if err != nil {
+		t.Fatalf("IssueKey failed: %v", err)
+	}
+	if _, err := l1.RecordIdempotent("t-persist", "evt-persist-1", 1, 120, 256); err != nil {
+		t.Fatalf("RecordIdempotent failed: %v", err)
+	}
+
+	// Simulate process restart by opening a fresh Ledger instance from disk.
+	l2, err := OpenLedger(dir)
+	if err != nil {
+		t.Fatalf("re-OpenLedger failed: %v", err)
+	}
+	if _, err := l2.Authenticate(secret); err != nil {
+		t.Fatalf("API key did not survive restart: %v", err)
+	}
+	snap := l2.Snapshot("t-persist")
+	if snap.Executions != 1 || snap.CPUMicros != 120 || snap.MemoryByteSeconds != 256 {
+		t.Fatalf("usage did not survive restart: %+v", snap)
+	}
+	dup, err := l2.RecordIdempotent("t-persist", "evt-persist-1", 1, 120, 256)
+	if err != nil || !dup {
+		t.Fatalf("expected idempotent replay after restart, got (%v, %v)", dup, err)
+	}
+	if _, err := l2.RecordIdempotent("t-persist", "evt-persist-1", 2, 120, 256); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("expected ErrIdempotencyConflict after restart, got %v", err)
+	}
+}

@@ -383,6 +383,10 @@ func (s *Server) handleRecordUsage(w http.ResponseWriter, r *http.Request) {
 	idemKey := r.Header.Get("Idempotency-Key")
 	duplicate, err := s.ledger.RecordIdempotent(tenant, idemKey, req.Executions, req.CPUMicros, req.MemoryByteSeconds)
 	if err != nil {
+		if errors.Is(err, billing.ErrIdempotencyConflict) {
+			auth.WriteError(w, http.StatusConflict, "idempotency_conflict", err.Error(), "")
+			return
+		}
 		if errors.Is(err, billing.ErrQuotaExceeded) {
 			auth.WriteError(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(), "")
 			return
