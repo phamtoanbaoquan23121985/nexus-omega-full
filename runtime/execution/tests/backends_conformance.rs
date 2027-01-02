@@ -345,6 +345,31 @@ fn wasmtime_live_module_fuel_and_memory_limits() {
         stderr.contains("fuel"),
         "expected fuel exhaustion message in stderr, got: {stderr}"
     );
+
+    // 3. Memory exhaustion: attempting memory.grow(1) beyond 64KiB returns -1 (denied)
+    let mem_grow_wat = dir.path().join("mem_grow.wat");
+    std::fs::write(
+        &mem_grow_wat,
+        r#"(module
+            (memory 1)
+            (func (export "_start")
+                (if (i32.ne (memory.grow (i32.const 1)) (i32.const -1))
+                    (then (unreachable))
+                )
+            )
+        )"#,
+    )
+    .unwrap();
+    let mem_out = std::process::Command::new(bin)
+        .args(["run", "-W", "max-memory-size=65536"])
+        .arg(&mem_grow_wat)
+        .output()
+        .expect("run wasmtime mem_grow.wat");
+    assert!(
+        mem_out.status.success(),
+        "expected memory.grow to return -1 under 64KiB cap, got {:?}",
+        mem_out.status
+    );
 }
 
 #[cfg(target_os = "windows")]
