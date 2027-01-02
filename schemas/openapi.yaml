@@ -273,22 +273,58 @@ paths:
     get:
       summary: Retrieve metered usage snapshot for a tenant
       operationId: getTenantUsage
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
       responses:
         "200":
           description: Current usage snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageSnapshot"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/usage/{tenant}/record:
     post:
       summary: Atomically check tenant quota and record usage
       operationId: recordTenantUsage
+      parameters:
+        - $ref: "#/components/parameters/TenantID"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Optional idempotency key namespaced by tenant and operation. Reusing with a different payload returns 409 Conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordUsageRequest"
       responses:
         "200":
-          description: Usage recorded
+          description: Usage recorded (or idempotent replay)
+          headers:
+            X-Idempotent-Replay:
+              schema:
+                type: string
+                enum: ["true"]
+              description: Present when the response is an idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageSnapshot"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 components:
@@ -305,6 +341,13 @@ components:
       schema:
         type: string
       description: Stable identifier of the execution unit.
+    TenantID:
+      name: tenant
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Identifier of the tenant owning the usage ledger.
   responses:
     BadRequest:
       description: Invalid request payload or parameters
@@ -318,6 +361,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Caller lacks permission to access the target tenant or admin endpoint
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     NotFound:
       description: Resource not found
       content:
@@ -325,7 +374,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Conflict:
-      description: Illegal lifecycle state transition
+      description: Illegal lifecycle state transition or idempotency key payload mismatch
       content:
         application/json:
           schema:
@@ -337,7 +386,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     TooManyRequests:
-      description: Client rate limit exceeded
+      description: Client rate limit or tenant quota exceeded
       content:
         application/json:
           schema:
@@ -592,6 +641,40 @@ components:
             type: string
         auth_enabled:
           type: boolean
+    UsageSnapshot:
+      type: object
+      required:
+        - tenant_id
+        - executions
+        - cpu_micros
+        - memory_byte_seconds
+      properties:
+        tenant_id:
+          type: string
+        executions:
+          type: integer
+          format: int64
+        cpu_micros:
+          type: integer
+          format: int64
+        memory_byte_seconds:
+          type: integer
+          format: int64
+    RecordUsageRequest:
+      type: object
+      properties:
+        executions:
+          type: integer
+          format: int64
+          minimum: 0
+        cpu_micros:
+          type: integer
+          format: int64
+          minimum: 0
+        memory_byte_seconds:
+          type: integer
+          format: int64
+          minimum: 0
     ErrorResponse:
       type: object
       required:
