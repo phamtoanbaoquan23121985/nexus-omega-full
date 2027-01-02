@@ -1,0 +1,20 @@
+{
+  "id": "ciu-strict-001",
+  "workload": {
+    "command": ["/bin/true"]
+  },
+  "policy": {
+    "tier": "Strict",
+    "require_pid_isolation": true,
+    "require_net_isolation": true,
+    "require_syscall_filter": true,
+    "allow_privileged": false
+  },
+  "budget": {
+    "memory_max_bytes": 67108864,
+    "cpu_time_seconds": 10,
+    "cpu_quota_us": 50000,
+    "cpu_period_us": 100000,
+    "pids_max": 16
+  }
+}

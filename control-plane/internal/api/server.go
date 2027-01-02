@@ -12,6 +12,8 @@ import (
 
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/auth"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/billing"
+	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/evidence"
+	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/memory"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/store"
 )
 
@@ -26,6 +28,8 @@ const (
 type Config struct {
 	Store       *store.Store
 	Ledger      *billing.Ledger
+	Memory      *memory.Client
+	Signer      *evidence.Signer
 	APIToken    string
 	RateLimiter *auth.RateLimiter
 	Logger      *slog.Logger
@@ -35,6 +39,8 @@ type Config struct {
 type Server struct {
 	store    *store.Store
 	ledger   *billing.Ledger
+	memory   *memory.Client
+	signer   *evidence.Signer
 	apiToken string
 	handler  http.Handler
 }
@@ -45,9 +51,15 @@ func NewServer(cfg Config) *Server {
 	if ledger == nil {
 		ledger = billing.NewLedger()
 	}
+	signer := cfg.Signer
+	if signer == nil {
+		signer, _ = evidence.NewEphemeralSigner()
+	}
 	s := &Server{
 		store:    cfg.Store,
 		ledger:   ledger,
+		memory:   cfg.Memory,
+		signer:   signer,
 		apiToken: cfg.APIToken,
 	}
 
@@ -69,6 +81,9 @@ func NewServer(cfg Config) *Server {
 	mux.HandleFunc("POST /v1/keys/{id}/revoke", s.handleRevokeKey)
 	mux.HandleFunc("GET /v1/usage/{tenant}", s.handleGetUsage)
 	mux.HandleFunc("POST /v1/usage/{tenant}/record", s.handleRecordUsage)
+	mux.HandleFunc("POST /v1/memory/{namespace}/document", s.handleMemoryAdd)
+	mux.HandleFunc("POST /v1/memory/{namespace}/search", s.handleMemorySearch)
+	mux.HandleFunc("GET /v1/memory/{namespace}/profile", s.handleMemoryProfile)
 
 	rl := cfg.RateLimiter
 	if rl == nil {
@@ -272,6 +287,15 @@ func (s *Server) handleGetEvidence(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	if s.signer != nil {
+		if signed, err := s.signer.Sign(ev); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"evidence":        ev,
+				"signed_evidence": signed,
+			})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, ev)
 }
 
@@ -301,6 +325,10 @@ func (s *Server) handleIssueKey(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes))
 	if err := dec.Decode(&req); err != nil {
 		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
+		return
+	}
+	if id, ok := auth.IdentityFromContext(r.Context()); ok && !id.IsAdmin && id.TenantID != req.TenantID {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "cannot issue key for another tenant", "")
 		return
 	}
 	rec, secret, err := s.ledger.IssueKey(req.TenantID, req.Quota)
@@ -399,3 +427,70 @@ func (s *Server) handleRecordUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, s.ledger.Snapshot(tenant))
 }
+
+func (s *Server) checkMemoryAccess(w http.ResponseWriter, r *http.Request, ns string) bool {
+	if s.memory == nil {
+		auth.WriteError(w, http.StatusServiceUnavailable, "memory_unavailable", "memory gateway is not configured", "")
+		return false
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		auth.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing principal", "")
+		return false
+	}
+	if !auth.CanAccessTenant(p, ns) {
+		auth.WriteError(w, http.StatusForbidden, "forbidden", "cannot access another tenant's memory namespace", "")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleMemoryAdd(w http.ResponseWriter, r *http.Request) {
+	ns := r.PathValue("namespace")
+	if !s.checkMemoryAccess(w, r, ns) {
+		return
+	}
+	var req memory.AddDocumentRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes)).Decode(&req); err != nil {
+		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
+		return
+	}
+	resp, err := s.memory.Add(r.Context(), ns, req)
+	if err != nil {
+		auth.WriteError(w, http.StatusBadGateway, "memory_error", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleMemorySearch(w http.ResponseWriter, r *http.Request) {
+	ns := r.PathValue("namespace")
+	if !s.checkMemoryAccess(w, r, ns) {
+		return
+	}
+	var req memory.SearchRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, MaxBodyBytes)).Decode(&req); err != nil {
+		auth.WriteError(w, http.StatusBadRequest, "invalid_json", "invalid request body", err.Error())
+		return
+	}
+	resp, err := s.memory.Search(r.Context(), ns, req)
+	if err != nil {
+		auth.WriteError(w, http.StatusBadGateway, "memory_error", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleMemoryProfile(w http.ResponseWriter, r *http.Request) {
+	ns := r.PathValue("namespace")
+	if !s.checkMemoryAccess(w, r, ns) {
+		return
+	}
+	resp, err := s.memory.Profile(r.Context(), ns)
+	if err != nil {
+		auth.WriteError(w, http.StatusBadGateway, "memory_error", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+

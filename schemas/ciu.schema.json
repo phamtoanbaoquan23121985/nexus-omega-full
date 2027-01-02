@@ -4,6 +4,7 @@
   "title": "NEXUS Omega CIU Execution Request",
   "type": "object",
   "required": ["id", "workload", "policy", "budget"],
+  "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "workload": {
@@ -12,6 +13,7 @@
     },
     "policy": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["tier", "require_pid_isolation", "require_net_isolation", "require_syscall_filter", "allow_privileged"],
       "properties": {
         "tier": { "type": "string", "enum": ["Strict", "Standard", "ComputeSubstrate"] },
@@ -23,6 +25,7 @@
     },
     "budget": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "memory_max_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "hard_memory_max_bytes": { "type": ["integer", "null"], "minimum": 0 },

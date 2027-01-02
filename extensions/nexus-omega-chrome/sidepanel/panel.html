@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>NEXUS Ω Command Center</title>
+    <style>
+      body { margin: 0; padding: 12px; background: #0b0f17; color: #e2e8f0; font-family: system-ui, sans-serif; font-size: 13px; }
+      h2 { margin: 0 0 10px; font-size: 15px; }
+      .card { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+      input, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 7px 9px; border-radius: 6px; font-size: 12px; }
+      input { background: #0b0f17; border: 1px solid #374151; color: #e2e8f0; }
+      button { background: #2563eb; border: none; color: #fff; font-weight: 600; cursor: pointer; }
+      pre { background: #0b0f17; border: 1px solid #1f2937; padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 11px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h2>NEXUS Ω Side Panel</h2>
+    <div class="card">
+      <input id="token" type="password" placeholder="Bearer Token / Tenant API Key" />
+      <input id="tenant" type="text" placeholder="Tenant / Namespace (e.g. tenant-a)" value="tenant-a" />
+      <button id="saveCfg">Save Settings</button>
+    </div>
+    <div class="card">
+      <button id="btnHealth">Check Health (/v1/health)</button>
+      <button id="btnExec">Run /bin/true Execution</button>
+    </div>
+    <div class="card">
+      <input id="memQuery" type="text" placeholder="Search Supermemory..." />
+      <button id="btnSearch">Search Memory</button>
+    </div>
+    <pre id="output">Ready.</pre>
+    <script src="panel.js"></script>
+  </body>
+</html>
