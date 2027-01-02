@@ -1,0 +1,23 @@
+{
+  "name": "nexus-omega-agent",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "NEXUS_CONTROL_PLANE_URL": "https://closer-poker-elvis-bin.trycloudflare.com"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "NexusAgent",
+        "class_name": "NexusAgent"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["NexusAgent"]
+    }
+  ]
+}

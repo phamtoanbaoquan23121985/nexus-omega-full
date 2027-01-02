@@ -1,0 +1,14 @@
+{
+  "name": "nexus-omega-hono-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    "NEXUS_CONTROL_PLANE_URL": "https://closer-poker-elvis-bin.trycloudflare.com"
+  },
+  "artifacts": [
+    {
+      "binding": "ARTIFACTS",
+      "namespace": "nexus-omega"
+    }
+  ]
+}
