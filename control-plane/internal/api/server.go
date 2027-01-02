@@ -12,6 +12,7 @@ import (
 
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/auth"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/billing"
+	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/evidence"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/memory"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/store"
 )
@@ -28,6 +29,7 @@ type Config struct {
 	Store       *store.Store
 	Ledger      *billing.Ledger
 	Memory      *memory.Client
+	Signer      *evidence.Signer
 	APIToken    string
 	RateLimiter *auth.RateLimiter
 	Logger      *slog.Logger
@@ -38,6 +40,7 @@ type Server struct {
 	store    *store.Store
 	ledger   *billing.Ledger
 	memory   *memory.Client
+	signer   *evidence.Signer
 	apiToken string
 	handler  http.Handler
 }
@@ -48,10 +51,15 @@ func NewServer(cfg Config) *Server {
 	if ledger == nil {
 		ledger = billing.NewLedger()
 	}
+	signer := cfg.Signer
+	if signer == nil {
+		signer, _ = evidence.NewEphemeralSigner()
+	}
 	s := &Server{
 		store:    cfg.Store,
 		ledger:   ledger,
 		memory:   cfg.Memory,
+		signer:   signer,
 		apiToken: cfg.APIToken,
 	}
 
@@ -273,6 +281,15 @@ func (s *Server) handleGetEvidence(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
+	}
+	if s.signer != nil {
+		if signed, err := s.signer.Sign(ev); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"evidence":        ev,
+				"signed_evidence": signed,
+			})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, ev)
 }
