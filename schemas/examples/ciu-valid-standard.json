@@ -1,0 +1,18 @@
+{
+  "id": "ciu-standard-001",
+  "workload": {
+    "command": ["/bin/echo", "hello-nexus"]
+  },
+  "policy": {
+    "tier": "Standard",
+    "require_pid_isolation": true,
+    "require_net_isolation": false,
+    "require_syscall_filter": true,
+    "allow_privileged": false
+  },
+  "budget": {
+    "memory_max_bytes": 134217728,
+    "cpu_time_seconds": 30,
+    "pids_max": 32
+  }
+}
