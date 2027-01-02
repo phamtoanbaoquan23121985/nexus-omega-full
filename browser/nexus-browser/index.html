@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NEXUS Ω Sovereign Browser</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #070b12; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; }
+      .topbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0f172a; border-bottom: 1px solid #1e293b; }
+      .badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #1e3a8a; color: #93c5fd; font-weight: 600; }
+      .urlbar { flex: 1; padding: 7px 12px; border-radius: 8px; border: 1px solid #334155; background: #070b12; color: #f8fafc; font-size: 13px; }
+      .btn { padding: 7px 12px; border-radius: 8px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 12px; }
+      .main { flex: 1; display: flex; overflow: hidden; }
+      .viewport { flex: 1; display: flex; flex-direction: column; }
+      iframe { flex: 1; width: 100%; border: none; background: #fff; }
+      .sidebar { width: 320px; background: #0b1120; border-left: 1px solid #1e293b; padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+      .card { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 10px; }
+      .card h4 { margin: 0 0 8px; font-size: 13px; color: #93c5fd; }
+      input, textarea { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #374151; background: #070b12; color: #e2e8f0; font-size: 12px; margin-bottom: 6px; }
+      pre { margin: 0; font-size: 11px; white-space: pre-wrap; color: #cbd5e1; max-height: 180px; overflow-y: auto; }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <span class="badge">NEXUS Ω BROWSER</span>
+      <span class="badge" style="background:#064e3b;color:#6ee7b7;">SANDBOXED</span>
+      <input id="urlInput" class="urlbar" value="https://nexus-omega-command-center.hyperion-ceo.workers.dev" />
+      <button id="goBtn" class="btn">Navigate</button>
+    </div>
+    <div class="main">
+      <div class="viewport">
+        <iframe id="frame" sandbox="allow-scripts allow-same-origin allow-forms" src="https://nexus-omega-command-center.hyperion-ceo.workers.dev"></iframe>
+      </div>
+      <aside class="sidebar">
+        <div class="card">
+          <h4>Control Plane &amp; Auth</h4>
+          <input id="token" type="password" placeholder="Bearer Token / Tenant Key" />
+          <input id="tenant" value="tenant-a" placeholder="Tenant / Namespace" />
+          <button id="healthBtn" class="btn" style="width:100%;">Check Gateway Health</button>
+        </div>
+        <div class="card">
+          <h4>Native Supermemory</h4>
+          <input id="memQuery" placeholder="Search memory..." />
+          <button id="memBtn" class="btn" style="width:100%;">Recall</button>
+        </div>
+        <div class="card">
+          <h4>Live Telemetry</h4>
+          <pre id="out">Ready (Zero-Telemetry Mode).</pre>
+        </div>
+      </aside>
+    </div>
+    <script>
+      const GATEWAY = "https://nexus-omega-hono-gateway.hyperion-ceo.workers.dev";
+      const frame = document.getElementById("frame");
+      const urlInput = document.getElementById("urlInput");
+      const out = document.getElementById("out");
+
+      document.getElementById("goBtn").addEventListener("click", () => {
+        let u = urlInput.value.trim();
+        if (u && !/^https?:\/\//i.test(u)) u = "https://" + u;
+        frame.src = u;
+        out.textContent = "Navigated (Sandboxed): " + u;
+      });
+
+      document.getElementById("healthBtn").addEventListener("click", async () => {
+        const res = await fetch(GATEWAY + "/v1/health");
+        out.textContent = `HTTP ${res.status}\n` + await res.text();
+      });
+
+      document.getElementById("memBtn").addEventListener("click", async () => {
+        const ns = encodeURIComponent(document.getElementById("tenant").value.trim() || "tenant-a");
+        const tok = document.getElementById("token").value.trim();
+        const headers = { "Content-Type": "application/json" };
+        if (tok) headers["Authorization"] = "Bearer " + tok;
+        const res = await fetch(`${GATEWAY}/v1/memory/${ns}/search`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ query: document.getElementById("memQuery").value.trim() || "status", searchMode: "memories" }),
+        });
+        out.textContent = `HTTP ${res.status}\n` + await res.text();
+      });
+    </script>
+  </body>
+</html>

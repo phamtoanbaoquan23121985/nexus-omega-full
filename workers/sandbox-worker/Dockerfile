@@ -1,0 +1,1 @@
+FROM cloudflare/sandbox:latest

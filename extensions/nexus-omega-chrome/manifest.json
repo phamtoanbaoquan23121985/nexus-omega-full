@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "NEXUS Ω Command Center",
+  "version": "1.0.0",
+  "description": "Control NEXUS Ω executions, check system health, and search Supermemory from Chrome Side Panel.",
+  "permissions": ["sidePanel", "storage"],
+  "host_permissions": [
+    "https://nexus-omega-hono-gateway.hyperion-ceo.workers.dev/*"
+  ],
+  "action": {},
+  "side_panel": {
+    "default_path": "sidepanel/panel.html"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  }
+}
