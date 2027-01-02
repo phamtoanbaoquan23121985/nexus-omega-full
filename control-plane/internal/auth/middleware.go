@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
@@ -152,3 +153,64 @@ func AuditLog(logger *slog.Logger, next http.Handler) http.Handler {
 		)
 	})
 }
+
+// Identity represents the authenticated caller attached to the request context.
+type Identity struct {
+	TenantID string
+	KeyID    string
+	IsAdmin  bool
+}
+
+type identityContextKey struct{}
+
+// ContextWithIdentity returns a copy of ctx with id attached.
+func ContextWithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityContextKey{}, id)
+}
+
+// IdentityFromContext extracts the authenticated Identity from ctx, if any.
+func IdentityFromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(identityContextKey{}).(Identity)
+	return id, ok
+}
+
+// KeyVerifier validates a plaintext API key and returns its owning tenant and key IDs.
+type KeyVerifier func(plaintext string) (tenantID string, keyID string, ok bool)
+
+// TenantAuth enforces either the static admin bearer token or a per-tenant API key.
+// Liveness and readiness endpoints (/v1/health, /v1/ready) are exempt.
+func TenantAuth(adminToken string, verifyKey KeyVerifier, next http.Handler) http.Handler {
+	expectedAdmin := []byte(adminToken)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/health" || r.URL.Path == "/v1/ready" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if len(expectedAdmin) == 0 && verifyKey == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		hdr := r.Header.Get("Authorization")
+		if hdr == "" || !strings.HasPrefix(hdr, "Bearer ") {
+			WriteError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token", "")
+			return
+		}
+		provided := strings.TrimPrefix(hdr, "Bearer ")
+		if len(expectedAdmin) > 0 && subtle.ConstantTimeCompare([]byte(provided), expectedAdmin) == 1 {
+			next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), Identity{IsAdmin: true})))
+			return
+		}
+		if verifyKey != nil {
+			if tenantID, keyID, ok := verifyKey(provided); ok {
+				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), Identity{
+					TenantID: tenantID,
+					KeyID:    keyID,
+					IsAdmin:  false,
+				})))
+				return
+			}
+		}
+		WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token", "")
+	})
+}
+

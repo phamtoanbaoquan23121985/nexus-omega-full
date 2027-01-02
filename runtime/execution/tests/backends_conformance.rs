@@ -296,6 +296,57 @@ fn wasm_backend_reports_unsupported_and_fails_closed() {
     ));
 }
 
+#[test]
+fn wasmtime_live_module_fuel_and_memory_limits() {
+    let bin = match ["wasmtime"].into_iter().find(|c| {
+        std::process::Command::new(c)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }) {
+        Some(b) => b,
+        None => {
+            eprintln!("SKIPPED: wasmtime not found on PATH");
+            return;
+        }
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ok_wat = dir.path().join("ok.wat");
+    let loop_wat = dir.path().join("loop.wat");
+    std::fs::write(&ok_wat, "(module (memory 1) (func (export \"_start\")))").unwrap();
+    std::fs::write(
+        &loop_wat,
+        "(module (func (export \"_start\") (loop $l (br $l))))",
+    )
+    .unwrap();
+
+    // 1. Valid module with memory limit -> exit 0
+    let ok_out = std::process::Command::new(bin)
+        .args(["run", "-W", "max-memory-size=65536"])
+        .arg(&ok_wat)
+        .output()
+        .expect("run wasmtime ok.wat");
+    assert!(
+        ok_out.status.success(),
+        "expected exit 0, got {:?}",
+        ok_out.status
+    );
+
+    // 2. Infinite loop with fuel limit -> non-zero trap
+    let fuel_out = std::process::Command::new(bin)
+        .args(["run", "-W", "fuel=1000"])
+        .arg(&loop_wat)
+        .output()
+        .expect("run wasmtime loop.wat");
+    assert!(!fuel_out.status.success(), "expected fuel trap, got exit 0");
+    let stderr = String::from_utf8_lossy(&fuel_out.stderr);
+    assert!(
+        stderr.contains("fuel"),
+        "expected fuel exhaustion message in stderr, got: {stderr}"
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_backend_reports_unsupported_and_fails_closed() {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/api"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/auth"
+	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/memory"
 	"github.com/phamtoanbaoquan23121985/nexus-omega-full/control-plane/internal/store"
 )
 
@@ -22,6 +23,15 @@ func main() {
 	listenAddr := envOrDefault("NEXUS_LISTEN_ADDR", "127.0.0.1:8080")
 	stateDir := envOrDefault("NEXUS_STATE_DIR", "./data/nexusd")
 	apiToken := os.Getenv("NEXUS_API_TOKEN")
+
+	var memClient *memory.Client
+	if smKey := os.Getenv("SUPERMEMORY_API_KEY"); smKey != "" {
+		var err error
+		memClient, err = memory.NewClient(smKey)
+		if err != nil {
+			logger.Warn("failed to initialize supermemory client", slog.Any("error", err))
+		}
+	}
 
 	st, err := store.Open(stateDir)
 	if err != nil {
@@ -34,6 +44,7 @@ func main() {
 
 	srv := api.NewServer(api.Config{
 		Store:       st,
+		Memory:      memClient,
 		APIToken:    apiToken,
 		RateLimiter: auth.NewRateLimiter(100, 200),
 		Logger:      logger,
