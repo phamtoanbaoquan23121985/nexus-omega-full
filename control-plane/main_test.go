@@ -5,10 +5,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func defaultNexusExecBin() string {
+	name := "nexus-exec"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join("..", "target", "debug", name)
+}
 
 func replaceAll(s, old, new string) string { return strings.ReplaceAll(s, old, new) }
 
@@ -25,7 +34,7 @@ func TestCapabilitiesRealBinary(t *testing.T) {
 	// Real integration: requires the Rust binary built by `cargo build -p nexus-exec`.
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v); run cargo build -p nexus-exec", err)
@@ -55,7 +64,7 @@ func TestCapabilitiesRealBinary(t *testing.T) {
 func TestHashAndRunRealExample(t *testing.T) {
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v)", err)
@@ -84,8 +93,10 @@ func TestHashAndRunRealExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(raw)
-	s = replaceAll(s, "/bin/true", "cmd.exe")
-	s = replaceAll(s, `"args": []`, `"args": ["/c", "exit /b 0"]`)
+	if runtime.GOOS == "windows" {
+		s = replaceAll(s, "/bin/true", "cmd.exe")
+		s = replaceAll(s, `"args": []`, `"args": ["/c", "exit /b 0"]`)
+	}
 	s = replaceAll(s, `"limit": 67108864`, `"limit": null`)
 	tmp := filepath.Join(t.TempDir(), "run.ciu.json")
 	if err := os.WriteFile(tmp, []byte(s), 0o644); err != nil {
@@ -94,6 +105,9 @@ func TestHashAndRunRealExample(t *testing.T) {
 	rec3 := httptest.NewRecorder()
 	runHandler(rec3, httptest.NewRequest(http.MethodGet, "/run?file="+tmp, nil))
 	if rec3.Code != http.StatusOK {
+		if runtime.GOOS != "windows" && strings.Contains(rec3.Body.String(), "unsupported capability: resource_controller") {
+			t.Skipf("host lacks delegated resource_controller (fail-closed verified): %s", rec3.Body.String())
+		}
 		t.Fatalf("run real CIU code=%d body=%s", rec3.Code, rec3.Body.String())
 	}
 }
@@ -101,7 +115,7 @@ func TestHashAndRunRealExample(t *testing.T) {
 func TestOciValidateRealBundle(t *testing.T) {
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v)", err)
@@ -143,7 +157,7 @@ func TestOciValidateRealBundle(t *testing.T) {
 func TestOciRunRealBundle(t *testing.T) {
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v)", err)
@@ -153,8 +167,16 @@ func TestOciRunRealBundle(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "rootfs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Windows-host executable; exit code 3 must propagate as 422, not 200.
-	cfg := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 3"]}}`
+	exit3Args := `["/bin/sh","-c","exit 3"]`
+	exit0Args := `["/bin/sh","-c","exit 0"]`
+	envCheckArgs := `["/bin/sh","-c","[ -n \"$NEXUS_OCI_ENV_TEST\" ]"]`
+	if runtime.GOOS == "windows" {
+		exit3Args = `["cmd.exe","/c","exit /b 3"]`
+		exit0Args = `["cmd.exe","/c","exit /b 0"]`
+		envCheckArgs = `["cmd.exe","/c","if defined NEXUS_OCI_ENV_TEST (exit /b 0) else (exit /b 9)"]`
+	}
+	// Exit code 3 must propagate as 422, not 200.
+	cfg := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":` + exit3Args + `}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +187,7 @@ func TestOciRunRealBundle(t *testing.T) {
 		t.Fatalf("oci run exit3 code=%d body=%s", rec.Code, rec.Body.String())
 	}
 	// Success case: exit 0 -> 200.
-	cfg0 := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"]}}`
+	cfg0 := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":` + exit0Args + `}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg0), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +198,7 @@ func TestOciRunRealBundle(t *testing.T) {
 	}
 
 	// cwd inside rootfs is applied; escaping cwd is rejected by validation.
-	cfgCwd := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"],"cwd":"/"}}`
+	cfgCwd := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":` + exit0Args + `,"cwd":"/"}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgCwd), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +208,7 @@ func TestOciRunRealBundle(t *testing.T) {
 		t.Fatalf("oci run cwd code=%d body=%s", rec3.Code, rec3.Body.String())
 	}
 	// env entry from the bundle must reach the workload process.
-	cfgEnv := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","if defined NEXUS_OCI_ENV_TEST (exit /b 0) else (exit /b 9)"],"cwd":"/","env":["NEXUS_OCI_ENV_TEST=hello"]}}`
+	cfgEnv := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":` + envCheckArgs + `,"cwd":"/","env":["NEXUS_OCI_ENV_TEST=hello"]}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgEnv), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -195,10 +217,15 @@ func TestOciRunRealBundle(t *testing.T) {
 	if rec5.Code != http.StatusOK {
 		t.Fatalf("oci run env code=%d body=%s", rec5.Code, rec5.Body.String())
 	}
-	// linux.namespaces mapping: network ns is rejected by the Windows
-	// backend (fail-closed), mount ns is not yet applied anywhere (exit 3).
-	for _, ns := range []string{"network", "mount"} {
-		cfgNs := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":["cmd.exe","/c","exit /b 0"]},"linux":{"namespaces":[{"type":"` + ns + `"}]}}`
+	// linux.namespaces mapping: mount ns is not yet applied anywhere (must fail
+	// closed). network ns is rejected on Windows, and may succeed on Linux hosts
+	// with network namespace support.
+	failClosedNS := []string{"mount"}
+	if runtime.GOOS == "windows" {
+		failClosedNS = []string{"network", "mount"}
+	}
+	for _, ns := range failClosedNS {
+		cfgNs := `{"ociVersion":"1.0.2","root":{"path":"rootfs"},"process":{"args":` + exit0Args + `},"linux":{"namespaces":[{"type":"` + ns + `"}]}}`
 		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgNs), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +249,7 @@ func TestOciRunRealBundle(t *testing.T) {
 func TestInspectRealExample(t *testing.T) {
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v)", err)
@@ -246,7 +273,7 @@ func TestInspectRealExample(t *testing.T) {
 func TestStateDesiredVsActual(t *testing.T) {
 	bin := os.Getenv("NEXUS_EXEC_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "target", "debug", "nexus-exec.exe")
+		bin = defaultNexusExecBin()
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("nexus-exec binary not built (%v)", err)
